@@ -48,7 +48,7 @@ export default defineConfig({
         // packs back here (or switching to a broader json glob) re-enables it.
         globPatterns: [
           "**/*.{js,css,html,svg,png,ico}",
-          "**/lowball.json",
+          "**/lowball-words.json",
           "**/lowball-countries.json",
         ],
       },

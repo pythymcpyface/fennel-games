@@ -25,6 +25,9 @@ export class Hub {
   ) {}
 
   start(): void {
+    // One-time key migration for the 2026-12-16 "lowball" → "lowball-words"
+    // rename; must run BEFORE the results preload below reads new-id keys.
+    this.migrateRenamedGameKeys();
     // Persist dev mode if activated via ?dev=1 so it survives SPA navigation.
     if (isDevMode({ read: (k) => this.adapter.storage.read(k) })) {
       setDevMode((k, v) => this.adapter.storage.write(k, v), true);
@@ -92,6 +95,30 @@ export class Hub {
 
   private static readonly RESULT_RETENTION_DAYS = 90;
 
+  /**
+   * One-time storage migration for the 2026-12-16 rename of game id "lowball"
+   * to "lowball-words". Every namespaced key (`fennel-games:v1:lowball:<suffix>`
+   * — results, stats, streaks, practice state) is remapped to
+   * `fennel-games:v1:lowball-words:<suffix>` so local history survives the
+   * rename. "lowball-countries:" is untouched (the trailing colon excludes it).
+   * An existing destination key always wins — migration never clobbers fresh
+   * data. No-op on platforms without StoragePort.keys().
+   */
+  private migrateRenamedGameKeys(): void {
+    const keys = this.adapter.storage.keys?.();
+    if (!keys) return;
+    const legacyPrefix = `${STORAGE_ROOT}lowball:`;
+    for (const k of keys) {
+      if (!k.startsWith(legacyPrefix)) continue;
+      const dest = `${STORAGE_ROOT}lowball-words:${k.slice(legacyPrefix.length)}`;
+      const value = this.adapter.storage.read(k);
+      if (value !== null && this.adapter.storage.read(dest) === null) {
+        this.adapter.storage.write(dest, value);
+      }
+      this.adapter.storage.remove(k);
+    }
+  }
+
   private route(): void {
     const hash = window.location.hash.replace(/^#/, "");
     // REQ-036: extract optional ?room= query param from the hash fragment
@@ -101,7 +128,10 @@ export class Hub {
     const roomCode = new URLSearchParams(queryPart ?? "").get("room") ?? undefined;
     const m = path.match(/^\/game\/([a-z0-9-]+)$/);
     if (m) {
-      const plugin = this.plugins.find((p) => p.meta.id === m[1]);
+      // Route alias (2026-12-16 rename): old "#/game/lowball" invite links and
+      // bookmarks keep working against the renamed "lowball-words" plugin.
+      const requestedId = m[1] === "lowball" ? "lowball-words" : m[1];
+      const plugin = this.plugins.find((p) => p.meta.id === requestedId);
       if (plugin) {
         // Lowball variants use the room code to enter multiplayer; other games do not.
         void this.openGame(plugin, plugin.meta.id.startsWith("lowball") ? roomCode : undefined);

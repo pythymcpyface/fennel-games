@@ -164,14 +164,14 @@ class Lowball implements GameInstance {
   constructor(
     private readonly root: HTMLElement,
     private readonly svc: GameServices,
-    private readonly gameId: string = "lowball",
+    private readonly gameId: string = "lowball-words",
     private readonly disclosure: string = PANEL_DISCLOSURE,
   ) {}
 
   /** Display title for this variant — drives the header bar and share text alike,
    *  so a countries round can never announce itself as plain "Lowball" (REQ-hub-01). */
   private get gameTitle(): string {
-    return this.gameId === "lowball-countries" ? "Lowball: Countries" : "Lowball";
+    return this.gameId === "lowball-countries" ? "Lowball: Countries" : "Lowball Words";
   }
 
   // --- storage keys: two distinct namespaces, never parametrised (ADR-003) ----
@@ -1609,16 +1609,16 @@ const INVALID_LABEL: Record<InvalidReason, string> = {
 
 export const lowballPlugin: GamePlugin = {
   meta: {
-    id: "lowball",
-    name: "Lowball",
+    id: "lowball-words",
+    name: "Lowball Words",
     tagline: "Correct but obscure — the rarer your answer, the lower your score.",
     glyph: "🔻",
     accent: "#a78bfa",
   },
-  contentPackPath: "./lowball.json",
+  contentPackPath: "./lowball-words.json",
   async mount(root, services) {
-    const game = new Lowball(root, services, "lowball", PANEL_DISCLOSURE);
-    await game.init("./lowball.json");
+    const game = new Lowball(root, services, "lowball-words", PANEL_DISCLOSURE);
+    await game.init("./lowball-words.json");
     game.render();
     return game;
   },

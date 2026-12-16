@@ -139,14 +139,16 @@ function makeStubPlugin(id: string): GamePlugin {
 }
 
 describe("Hub — stale result-key pruning", () => {
+  // NB: neutral game id — "lowball" would now trigger the 2026-12-16 rename
+  // migration (covered by lowball-words-rename.regression.test.ts).
   it("deletes result keys older than the retention window and keeps recent ones", () => {
     const now = "2026-09-14T12:00:00Z";
     const seed = [
-      "fennel-games:v1:lowball:result:2026-09-14", // today — keep
-      "fennel-games:v1:lowball:result:2026-07-01", // ~10 weeks — keep (< 90d)
-      "fennel-games:v1:lowball:result:2026-01-01", // old — prune
-      "fennel-games:v1:lowball:stats", // not a result key — keep
-      "fennel-games:v1:lowball:attempt:2026-01-01", // not a result key — keep
+      "fennel-games:v1:demo:result:2026-09-14", // today — keep
+      "fennel-games:v1:demo:result:2026-07-01", // ~10 weeks — keep (< 90d)
+      "fennel-games:v1:demo:result:2026-01-01", // old — prune
+      "fennel-games:v1:demo:stats", // not a result key — keep
+      "fennel-games:v1:demo:attempt:2026-01-01", // not a result key — keep
       "other-app:key", // foreign namespace — keep
     ];
     const { adapter, store } = makePruneAdapter(now, seed);
@@ -154,27 +156,27 @@ describe("Hub — stale result-key pruning", () => {
     document.body.innerHTML = "";
     document.body.append(root);
     window.location.hash = "";
-    const hub = new Hub(adapter, [makeStubPlugin("lowball")], root);
+    const hub = new Hub(adapter, [makeStubPlugin("demo")], root);
     hub.start();
 
-    expect(store.has("fennel-games:v1:lowball:result:2026-09-14")).toBe(true);
-    expect(store.has("fennel-games:v1:lowball:result:2026-07-01")).toBe(true);
-    expect(store.has("fennel-games:v1:lowball:result:2026-01-01")).toBe(false);
-    expect(store.has("fennel-games:v1:lowball:stats")).toBe(true);
-    expect(store.has("fennel-games:v1:lowball:attempt:2026-01-01")).toBe(true);
+    expect(store.has("fennel-games:v1:demo:result:2026-09-14")).toBe(true);
+    expect(store.has("fennel-games:v1:demo:result:2026-07-01")).toBe(true);
+    expect(store.has("fennel-games:v1:demo:result:2026-01-01")).toBe(false);
+    expect(store.has("fennel-games:v1:demo:stats")).toBe(true);
+    expect(store.has("fennel-games:v1:demo:attempt:2026-01-01")).toBe(true);
     expect(store.has("other-app:key")).toBe(true);
   });
 
   it("is a no-op when the storage port cannot enumerate keys", () => {
     const { adapter, store } = makePruneAdapter("2026-09-14T12:00:00Z", [
-      "fennel-games:v1:lowball:result:2020-01-01",
+      "fennel-games:v1:demo:result:2020-01-01",
     ]);
     delete (adapter.storage as { keys?: () => string[] }).keys;
     const root = document.createElement("div");
     document.body.append(root);
     window.location.hash = "";
-    const hub = new Hub(adapter, [makeStubPlugin("lowball")], root);
+    const hub = new Hub(adapter, [makeStubPlugin("demo")], root);
     hub.start();
-    expect(store.has("fennel-games:v1:lowball:result:2020-01-01")).toBe(true);
+    expect(store.has("fennel-games:v1:demo:result:2020-01-01")).toBe(true);
   });
 });

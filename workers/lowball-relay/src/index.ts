@@ -9,6 +9,7 @@
 // This file has no scoring logic — all game logic lives in room.ts (the DO).
 
 import { LowballRelayDO } from "./room.ts";
+import { canonicalGameId, type CanonicalGameId } from "./room-logic.ts";
 
 export { LowballRelayDO };
 
@@ -17,12 +18,6 @@ export interface Env {
   LOWBALL_RELAY: DurableObjectNamespace;
   RELAY_BASE_URL?: string; // optional: used to construct invite links shown in DEPLOYMENT.md
 }
-
-function isGameId(value: string | null): value is "lowball" | "lowball-countries" {
-  return value === "lowball" || value === "lowball-countries";
-}
-
-
 
 // ---------------------------------------------------------------------------
 // Best-effort per-IP /create budget (abuse control, 2026-12-16).
@@ -120,11 +115,12 @@ export default {
         if (!(await roomExists(env, code))) break;
         code = generateCode();
       }
-      let gameId: "lowball" | "lowball-countries" = "lowball";
+      let gameId: CanonicalGameId = "lowball";
       try {
         const body = await request.json() as { gameId?: string };
-        const requestedGameId = body.gameId;
-        if (requestedGameId !== undefined && isGameId(requestedGameId)) gameId = requestedGameId;
+        // Unknown or missing ids fall back to the "lowball" default; the
+        // "lowball-words" alias canonicalises to "lowball" too.
+        if (body.gameId !== undefined) gameId = canonicalGameId(body.gameId);
       } catch {
         // Empty request bodies preserve the standard Lowball default.
       }
@@ -154,9 +150,7 @@ export default {
       // path — the name now travels in the first WS frame, so it never appears
       // in the request URL, CF logs, or this Worker's error responses.
 
-      const requestedGameId = url.searchParams.get("gameId");
-      const gameId: "lowball" | "lowball-countries" =
-        requestedGameId === "lowball-countries" ? requestedGameId : "lowball";
+      const gameId: CanonicalGameId = canonicalGameId(url.searchParams.get("gameId"));
 
       // Route to the DO by room code name
       const id = env.LOWBALL_RELAY.idFromName(rawCode);

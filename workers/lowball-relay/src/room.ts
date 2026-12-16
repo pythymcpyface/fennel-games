@@ -30,6 +30,7 @@ import {
   validateDisplayNameAtDo,
   disambiguateDisplayName,
   canStartGame,
+  canonicalGameId,
 } from "./room-logic.ts";
 import type {
   PlayerRecord,
@@ -43,7 +44,7 @@ import type { Puzzle } from "../../../src/games/lowball/types.ts";
 // REQ-029: content pack bundled at Worker build time.
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — JSON import resolved via wrangler build
-import CONTENT_PACK_RAW from "../../../public/lowball.json" assert { type: "json" };
+import CONTENT_PACK_RAW from "../../../public/lowball-words.json" assert { type: "json" };
 import CONTENT_PACK_COUNTRIES_RAW from "../../../public/lowball-countries.json" assert { type: "json" };
 import { selectDailyPuzzleId } from "../../../src/games/lowball/engine.ts";
 
@@ -243,7 +244,7 @@ export class LowballRelayDO implements DurableObject {
       const requestedGameId = url.searchParams.get("gameId");
       this.roomState = {
         roomCode,
-        gameId: requestedGameId === "lowball-countries" ? "lowball-countries" : "lowball",
+        gameId: canonicalGameId(requestedGameId),
         players: [],
         phase: "lobby",
         sweepIndex: 0,
@@ -256,7 +257,10 @@ export class LowballRelayDO implements DurableObject {
       console.log(`[lowball-relay] room-created roomCode=${roomCode}`);
     }
 
-    const requestedGameId = url.searchParams.get("gameId") ?? "lowball";
+    // Canonicalise before comparing: "lowball-words" is an alias of "lowball"
+    // (2026-12-16 rename), so a renamed client joining an existing room must
+    // not trip GAME_VARIANT_MISMATCH.
+    const requestedGameId = canonicalGameId(url.searchParams.get("gameId"));
     if (requestedGameId !== this.roomState.gameId) {
       const { 0: mismatchClient, 1: mismatchServer } = new WebSocketPair();
       this.state.acceptWebSocket(mismatchServer);

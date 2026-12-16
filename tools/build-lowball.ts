@@ -1,6 +1,6 @@
 // Lowball content build tool. Build-time only: reads the full en-GB corpus and the
 // gitignored GloVe vector file, scores every candidate answer, applies the six-rule
-// fairness gate, and writes public/lowball.json.
+// fairness gate, and writes public/lowball-words.json.
 //
 // Why this reads the GloVe file directly rather than via loadGloveVectors(): the
 // panel score needs each word's VOCABULARY RANK, not cosine similarity. GloVe's
@@ -242,9 +242,9 @@ async function main(): Promise<void> {
 
   const outDir = join(here, "..", "public");
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, "lowball.json"), json);
+  writeFileSync(join(outDir, "lowball-words.json"), json);
   process.stdout.write(
-    `lowball.json: ${puzzles.length} categories, ${(bytes / 1024).toFixed(1)} KiB\n`,
+    `lowball-words.json: ${puzzles.length} categories, ${(bytes / 1024).toFixed(1)} KiB\n`,
   );
 
   for (const p of puzzles.slice(0, 5)) {

@@ -10,7 +10,7 @@ and shipped as an installable **PWA + iOS + Android** app (Capacitor).
 
 | Game | Mechanic |
 |------|----------|
-| 🔠 **Lowball** | Score the day's word list by its LOWEST-scoring words — hunt the dullest entries. Daily mode, practice, and async multiplayer (room codes via a Cloudflare Workers relay). |
+| 🔠 **Lowball Words** | Score the day's word list by its LOWEST-scoring words — hunt the dullest entries. Daily mode, practice, and async multiplayer (room codes via a Cloudflare Workers relay). |
 | 🌍 **Lowball Countries** | Same rules on a country-names pack. |
 
 ### Dormant (code kept, disabled in `registry.ts`)
@@ -161,8 +161,9 @@ requires full Xcode).
 
 ## Active games vs. dormant
 
-The hub currently ships ONE active game family: **Lowball** (`lowball` and
-`lowball-countries` — daily word puzzle + async multiplayer via a Cloudflare Durable
+The hub currently ships ONE active game family: **Lowball** (`lowball-words` —
+renamed from `lowball` on 2026-12-16, old links/keys migrate automatically — and
+`lowball-countries`: daily word puzzle + async multiplayer via a Cloudflare Durable
 Object relay). The other 50 games remain fully in the repo — engines, tests, content
 packs, specs — but are commented out of `src/hub/registry.ts` and excluded from the
 PWA precache manifest. Re-enabling a game is a one-line registry uncomment (see the

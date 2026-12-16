@@ -18,7 +18,7 @@ import type { Puzzle } from "../src/games/lowball/types.ts";
 //
 // Measured before the fix: 75 of 120 categories affected, 184 valid words rejected.
 
-const pack = JSON.parse(readFileSync("public/lowball.json", "utf8")) as {
+const pack = JSON.parse(readFileSync("public/lowball-words.json", "utf8")) as {
   contentPackVersion: string;
   puzzleCount: number;
   puzzles: Puzzle[];

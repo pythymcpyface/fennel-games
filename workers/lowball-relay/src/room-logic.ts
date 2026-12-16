@@ -20,6 +20,19 @@ import type {
 } from "../../../src/games/lowball/mp-types.ts";
 
 // ---------------------------------------------------------------------------
+// Canonical game id (2026-12-16 rename). The client-facing id "lowball-words"
+// is an alias of the wire id "lowball": both old and new clients must land in
+// the same room pool, and completeJoin compares canonical ids so a renamed
+// client is never rejected with GAME_VARIANT_MISMATCH against an old room.
+// ---------------------------------------------------------------------------
+
+export type CanonicalGameId = "lowball" | "lowball-countries";
+
+export function canonicalGameId(value: string | null | undefined): CanonicalGameId {
+  return value === "lowball-countries" ? "lowball-countries" : "lowball";
+}
+
+// ---------------------------------------------------------------------------
 // REQ-001/002: Room code generation (crypto.randomUUID available in Workers)
 // In tests the global crypto shim from jsdom is used.
 // ---------------------------------------------------------------------------

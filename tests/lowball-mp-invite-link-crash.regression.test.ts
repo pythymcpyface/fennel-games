@@ -85,7 +85,7 @@ describe("currentResult — invite link (multiplayer join path) — REQ-FIX-001"
     const result = game.currentResult();
     expect(result.played).toBe(false);
     expect(result.solved).toBe(false);
-    expect(result.gameId).toBe("lowball");
+    expect(result.gameId).toBe("lowball-words");
   });
 
   it("TEST-003: single-player path still returns correct played/solved after guard added", async () => {
@@ -97,7 +97,7 @@ describe("currentResult — invite link (multiplayer join path) — REQ-FIX-001"
     const result = game.currentResult();
     expect(result.played).toBe(false); // sweepIndex === 0, not > 0
     expect(result.solved).toBe(false);
-    expect(result.gameId).toBe("lowball");
+    expect(result.gameId).toBe("lowball-words");
   });
 
   it("TEST-004: currentResult returns a defined object in all cases (never undefined)", async () => {
