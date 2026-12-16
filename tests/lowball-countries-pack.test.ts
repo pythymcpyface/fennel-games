@@ -88,10 +88,17 @@ describeWithPack("lowball-countries.json — structural soundness", () => {
     }
   });
 
-  it("answer objects carry only word, panelScore, isFindable", () => {
+  it("answer objects carry only word, panelScore, isFindable, and optional display", () => {
+    const WORD_ONLY = ["isFindable", "panelScore", "word"].join();
+    const WITH_DISPLAY = ["display", "isFindable", "panelScore", "word"].join();
     for (const p of pack.puzzles) {
       for (const a of p.answers) {
-        expect(Object.keys(a).sort()).toEqual(["isFindable", "panelScore", "word"]);
+        // `display` (added with the UN-193 pack, 2026-12-16) is optional and
+        // emitted only when it differs from the capitalised word form.
+        const keys = Object.keys(a).sort().join();
+        expect(keys === WORD_ONLY || keys === WITH_DISPLAY).toBe(true);
+        const display = (a as { display?: string }).display;
+        if (display !== undefined) expect(display.length).toBeGreaterThan(0);
       }
     }
   });

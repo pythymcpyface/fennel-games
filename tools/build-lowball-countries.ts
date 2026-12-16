@@ -21,7 +21,7 @@ import {
   type ScoredCountry,
 } from "../src/games/lowball/content-build.ts";
 
-const PACK_VERSION = "2.0.0";
+const PACK_VERSION = "2.1.0";
 const MIN_PUZZLES = 30;
 const MAX_PACK_BYTES = 100 * 1024;
 
