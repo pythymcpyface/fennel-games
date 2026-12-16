@@ -42,10 +42,15 @@ export default defineConfig({
       workbox: {
         skipWaiting: true,
         clientsClaim: true,
-        globPatterns: ["**/*.{js,css,html,svg,png,ico,json}"],
-        // Content packs (e.g. ladderless.json with the en-GB accept-list) exceed
-        // the 2 MiB default; raise so the offline-first PWA precaches them.
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        // Only precache the content packs of ACTIVE games (see the dormancy
+        // banner in src/hub/registry.ts). Dormant packs still build to dist/
+        // but are no longer part of the ~10 MB precache manifest; adding their
+        // packs back here (or switching to a broader json glob) re-enables it.
+        globPatterns: [
+          "**/*.{js,css,html,svg,png,ico}",
+          "**/lowball.json",
+          "**/lowball-countries.json",
+        ],
       },
       manifest: {
         name: "Fennel Games",

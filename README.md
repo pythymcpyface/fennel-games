@@ -6,6 +6,15 @@ and shipped as an installable **PWA + iOS + Android** app (Capacitor).
 
 ## The games
 
+### Active
+
+| Game | Mechanic |
+|------|----------|
+| 🔠 **Lowball** | Score the day's word list by its LOWEST-scoring words — hunt the dullest entries. Daily mode, practice, and async multiplayer (room codes via a Cloudflare Workers relay). |
+| 🌍 **Lowball Countries** | Same rules on a country-names pack. |
+
+### Dormant (code kept, disabled in `registry.ts`)
+
 | Game | Mechanic |
 |------|----------|
 | 🌡️ **Ladderless** | Warmer/colder — hunt the hidden word by meaning. |
@@ -61,7 +70,8 @@ and shipped as an installable **PWA + iOS + Android** app (Capacitor).
 
 Open the hub → pick a game → play today's puzzle. A shared board shows how many of the
 day's puzzles you've solved. Each game keeps its own streak and progress, stored locally
-and namespaced so they never collide. No accounts, no backend, fully playable offline.
+and namespaced so they never collide. Single-player play is fully offline with no
+accounts; the only network feature is Lowball's opt-in multiplayer relay.
 
 ## Architecture
 
@@ -134,19 +144,29 @@ identical verdicts across WKWebView, Android WebView, and browsers.
 
 ```bash
 npm install
-npm run dev        # hub + all games
-npm test           # 585 unit/integration (Vitest)
-npm run build      # typecheck + production PWA build (precaches all packs)
+npm run dev        # hub + all active games
+npm test           # unit/integration (Vitest)
+npm run typecheck  # tsc -b
+npm run build      # production PWA build (precaches active-game packs)
 npm run e2e        # Playwright (chromium + WebKit + Pixel)
 ```
 
 ## Verification
 
-960 unit/integration tests + 23 IBM Carbon integration e2e + hub/journey e2e (×3
-runtimes: chromium, WebKit/iOS, Pixel/Android) passing; typecheck clean; offline PWA
-build precaching the shell and every content pack (59 precache entries). Native
-platforms scaffolded via `cap add ios` and `cap add android` (both sync all 50 content
-packs into the native binaries; iOS `pod install` requires full Xcode).
+1,269 unit/integration tests across 124 files passing; typecheck clean (`tsc -b`); CI
+(`.github/workflows/ci.yml`) runs typecheck + the full Vitest suite on every push/PR.
+The offline PWA precaches the shell plus the content packs of the ACTIVE games only.
+Native platforms scaffolded via `cap add ios` and `cap add android` (iOS `pod install`
+requires full Xcode).
+
+## Active games vs. dormant
+
+The hub currently ships ONE active game family: **Lowball** (`lowball` and
+`lowball-countries` — daily word puzzle + async multiplayer via a Cloudflare Durable
+Object relay). The other 50 games remain fully in the repo — engines, tests, content
+packs, specs — but are commented out of `src/hub/registry.ts` and excluded from the
+PWA precache manifest. Re-enabling a game is a one-line registry uncomment (see the
+dormancy banner at the top of `registry.ts`); its code was never deleted.
 
 ## Novel games (this session)
 
