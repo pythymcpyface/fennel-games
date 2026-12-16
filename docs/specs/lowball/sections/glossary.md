@@ -15,10 +15,11 @@
 **Source:** Feature request — "PRACTICE MODE"
 
 ### TERM-003: Affix Category
-**Definition:** A build-time-admitted spelling pattern (a suffix of length 2–4 or a prefix of length 3–4) that defines which words are valid answers for a round, e.g. "Words ending in 'ugh'".
+**Definition:** A build-time-admitted spelling pattern (a suffix of length 2–4, a prefix of length 3–4, or — revised 2026-12-16 — an internal substring of length 3–4) that defines which words are valid answers for a round, e.g. "Words ending in 'ugh'".
 **Synonyms:** Category, Pattern
 **Anti-definition:** Not a semantic/topical category; not selected at runtime; not user-defined.
 **Source:** Feature request — "CONCEPT", "BUILD-TIME CONTENT GENERATION"
+**Revision:** 2026-12-16 — the `contains` family (substring of length 3–4) was added to the enumeration; the runtime rule kind already existed, only candidate generation and the gate widened (see REFINEMENT-LOG Pass 4). The historical name "Affix Category" is retained for compatibility.
 
 ### TERM-004: Sweep
 **Definition:** One of exactly two submission opportunities per player per round, each accepting exactly one answer.

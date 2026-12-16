@@ -102,9 +102,17 @@ export function isSafeAffix(affixValue: string): boolean {
 export const SUFFIX_LENGTHS: readonly number[] = [2, 3, 4];
 /** Prefix lengths enumerated as candidate categories. */
 export const PREFIX_LENGTHS: readonly number[] = [3, 4];
+/**
+ * Substring lengths enumerated as candidate categories (2026-12-16): "words
+ * containing X" widens the question range beyond edge-anchored patterns. The
+ * runtime `contains` rule already existed; only the enumeration was missing.
+ */
+export const CONTAINS_LENGTHS: readonly number[] = [3, 4];
 
 /**
- * Group words into candidate affix categories, keyed `"<type>:<value>"`.
+ * Group words into candidate categories, keyed `"<type>:<value>"` where type is
+ * `prefix`, `suffix`, or `contains` (the last added 2026-12-16; the function
+ * keeps its historical name).
  *
  * Membership is decided by calling the RUNTIME `matchesRule` predicate, not by a
  * parallel length calculation. The original generator used
@@ -116,7 +124,7 @@ export const PREFIX_LENGTHS: readonly number[] = [3, 4];
  */
 export function groupWordsByAffix(words: readonly string[]): Map<string, string[]> {
   const groups = new Map<string, string[]>();
-  const add = (type: "prefix" | "suffix", value: string, word: string): void => {
+  const add = (type: "prefix" | "suffix" | "contains", value: string, word: string): void => {
     const key = `${type}:${value}`;
     const list = groups.get(key);
     if (list === undefined) groups.set(key, [word]);
@@ -130,6 +138,20 @@ export function groupWordsByAffix(words: readonly string[]): Map<string, string[
     for (const len of PREFIX_LENGTHS) {
       const value = word.slice(0, len);
       if (value.length === len && matchesRule(word, { kind: "prefix", value })) add("prefix", value, word);
+    }
+    // Substring categories: every DISTINCT substring of the enumerated lengths.
+    // The per-word `seen` set stops a repeated substring ("banana" -> "ana") from
+    // listing the same word twice; matchesRule still decides membership, so a word
+    // never joins the group named after itself (matchesSingleRule requires the
+    // word to be strictly longer than the value).
+    for (const len of CONTAINS_LENGTHS) {
+      const seen = new Set<string>();
+      for (let i = 0; i + len <= word.length; i++) {
+        const value = word.slice(i, i + len);
+        if (value.length !== len || seen.has(value)) continue;
+        seen.add(value);
+        if (matchesRule(word, { kind: "contains", value })) add("contains", value, word);
+      }
     }
   }
   return groups;
@@ -149,6 +171,12 @@ export const MIN_FINDABLE = 6;
 /** A category needs a real scoring ladder, not a cliff (REQ-035). */
 export const MIN_NONZERO = 5;
 export const MIN_DISTINCT_NONZERO = 4;
+/**
+ * A category needs at least two retrievable zero-scorers (REQ-034, revised
+ * 2026-12-16). One findable zero makes the whole category a hunt for a single
+ * needle; two make it a genuine "which of these obscure words" question.
+ */
+export const MIN_FINDABLE_ZEROS = 2;
 
 // --- Panel score formula (REQ-036..040) --------------------------------------
 //
@@ -332,8 +360,8 @@ export function computeCountryPar(answers: Answer[]): number {
  *
  * Note this is deliberately NOT a uniqueness gate. Every other game in the hub
  * admits a puzzle only if exactly one answer is correct; Lowball is a gradient with
- * several 0-scorers, so the gate instead guarantees a findable low scorer, a real
- * trap, and a graded ladder between them.
+ * several 0-scorers, so the gate instead guarantees at least two findable
+ * zero-scorers, a real trap, and a graded ladder between them.
  */
 export function gateFailureReason(candidate: Candidate): GateFailure | null {
   const answers = buildAnswers(candidate);
@@ -345,7 +373,8 @@ export function gateFailureReason(candidate: Candidate): GateFailure | null {
 
   const findable = answers.filter((a) => a.isFindable);
   if (findable.length < MIN_FINDABLE) return "findable_count";
-  if (!findable.some((a) => a.panelScore === 0)) return "no_findable_zero";
+  const findableZeros = findable.filter((a) => a.panelScore === 0).length;
+  if (findableZeros < MIN_FINDABLE_ZEROS) return "no_findable_zero";
 
   const nonZero = answers.filter((a) => a.panelScore > 0);
   const distinct = new Set(nonZero.map((a) => a.panelScore)).size;

@@ -87,6 +87,40 @@ ones.
 
 **Result:** REQ count 56 (unchanged), 1 requirement revised, 0 new violations.
 
+## Pass 4 — contains family + ≥2 findable zeros (2026-12-16)
+
+**Trigger:** Same quality phase as Pass 3. Two content findings from the shipped-pack
+audit: (a) all 120 categories came from just two rule families (prefix/suffix), so the
+prompt range was edge-anchored only; (b) 37 of 120 categories carried exactly one
+findable zero-scorer, making those puzzles a hunt for a single needle word rather than a
+"which obscure words fit" question.
+
+**Action:** Two changes, one pack version bump (1.2.0 → 1.3.0) and one gate version bump
+(1.1.0 → 1.2.0):
+
+1. **contains family (TERM-003 revision, FIELD-006/007 widening):** the build tool now
+   enumerates internal substrings of length 3–4 as candidate categories alongside
+   prefix/suffix; the runtime `contains` rule kind already existed and was already
+   label-rendered (`Words containing "X"`), so no scoring or validation mechanics
+   changed. Membership still delegates to the shared `matchesRule` predicate; a word
+   never joins its own category; per-word substring dedup prevents duplicate listings;
+   blocked terms are pre-filtered from the corpus, and `isSafeAffix` applies to the
+   substring value itself. Pack selection generalised from a 1:1 suffix/prefix
+   interleave to a three-family rotation (suffix → prefix → contains); the
+   `lowball|<type>|<value>` hash format is unchanged for prefix/suffix, so historical
+   orderings of existing rules are stable.
+2. **REQ-034 tightening:** the fairness gate now requires ≥2 findable zero-scorers
+   (was ≥1). TEST-060 flips from admit to exclude; TEST-060b covers the admit case.
+   Known casualty: the flagship "ugh" category — exactly one findable zero (`sough`),
+   all its other zeros at tier >50 — no longer ships. The pack anchors on the
+   hash-selected suffix rotation instead.
+
+**Result:** Gate supply measured at build time: 2,276 admitted categories (was 1,288),
+rejections dominated by no_trap (11,126) and no_findable_zero (1,040). Shipped pack:
+120 categories, 172.2 KiB, family composition suffix=40 / prefix=40 / contains=40,
+findable-zero count min 2 / max 10, par min 1 / max 39 / mean 7. REQ count 56
+(unchanged), 1 requirement revised (REQ-034), 2 terms/fields widened, 0 new violations.
+
 ## Notes carried forward
 
 - RISK-002 remains open by decision, not oversight. The Answer List being the sole runtime

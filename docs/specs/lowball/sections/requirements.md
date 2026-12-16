@@ -859,15 +859,15 @@
 
 ---
 
-### REQ-034: Admit only categories holding a findable zero-scoring answer
+### REQ-034: Admit only categories holding at least two findable zero-scoring answers
 - **ID:** REQ-034
-- **Title:** Gate category admission on a findable zero-scorer
+- **Title:** Gate category admission on ≥2 findable zero-scorers
 - **EARS Pattern:** Unwanted
-- **EARS Statement:** If a candidate Affix Category holds no answer whose `panelScore` equals 0 at SCOWL tier 50 or better, then the Build Tool shall exclude that category from the Content Pack.
+- **EARS Statement:** If a candidate Affix Category holds fewer than 2 answers whose `panelScore` equals 0 at SCOWL tier 50 or better, then the Build Tool shall exclude that category from the Content Pack.
 - **Inputs:** candidate answers with panelScore and scowlTier
 - **Outputs:** admission decision
 - **Preconditions:** Panel scores and tiers are resolved.
-- **Postconditions:** Every admitted category offers at least one retrievable zero-scoring answer.
+- **Postconditions:** Every admitted category offers at least two retrievable zero-scoring answers.
 - **Invariants:** Raw obscurity alone does not satisfy this rule.
 - **Trigger:** Fairness Gate evaluation.
 - **Actor:** Build Tool
@@ -879,9 +879,11 @@
 - **Priority:** MUST
 - **AcceptanceCriteria:**
   - TEST-059: Given a candidate whose only zero-scorers sit at tier 70, when the gate is applied, then the candidate is excluded.
-  - TEST-060: Given a candidate holding one zero-scorer at tier 50, when the gate is applied, then the candidate is admitted.
+  - TEST-060: Given a candidate holding exactly one zero-scorer at tier 50, when the gate is applied, then the candidate is excluded.
+  - TEST-060b: Given a candidate holding two zero-scorers at tier 50, when the gate is applied, then the candidate is admitted.
 - **Assumptions:** none
 - **OpenQuestions:** none
+- **Revision:** 2026-12-16 — tightened from "≥1" to "≥2" findable zero-scorers (see REFINEMENT-LOG Pass 4). A post-ship audit found 37 of 120 shipped categories carried exactly one findable zero, turning those puzzles into a hunt for a single needle word; two findable zeros make the question a genuine "which obscure words fit" puzzle. Known casualty: the flagship "ugh" category (one findable zero, `sough`) no longer ships.
 
 ---
 

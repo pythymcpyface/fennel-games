@@ -89,7 +89,7 @@ describe("cause A — category prompts stay clean (REQ-003)", () => {
   // TEST-008
   it("ships no category prompt containing a blocked term", () => {
     for (const p of pack.puzzles) {
-      const rule = p.rule as { kind: "prefix" | "suffix"; value: string };
+      const rule = p.rule as { kind: "prefix" | "suffix" | "contains"; value: string };
       expect(isSafeAffix(rule.value)).toBe(true);
       expect(isBlockedWord(rule.value)).toBe(false);
     }
@@ -122,11 +122,35 @@ describe("cause B — build-time grouping equals the runtime rule (REQ-004)", ()
   it("agrees with matchesRule for every grouping it produces", () => {
     const grouped = groupWordsByAffix(["cape", "grape", "escape", "landscape", "came", "bough"]);
     for (const [key, words] of grouped) {
-      const [type, value] = key.split(":") as ["suffix" | "prefix", string];
+      const [type, value] = key.split(":") as ["suffix" | "prefix" | "contains", string];
       for (const w of words) {
         expect(matchesRule(w, { kind: type, value })).toBe(true);
       }
     }
+  });
+});
+
+describe("contains categories (2026-12-16 widening)", () => {
+  it("groups words under their internal substrings", () => {
+    const grouped = groupWordsByAffix(["chaos", "cheat", "cheap"]);
+    expect(grouped.get("contains:hea") ?? []).toEqual(expect.arrayContaining(["cheat", "cheap"]));
+  });
+
+  it("lists a word once when its substring repeats", () => {
+    const grouped = groupWordsByAffix(["banana"]);
+    expect(grouped.get("contains:ana") ?? []).toEqual(["banana"]);
+  });
+
+  it("never groups a word equal in length to its substring", () => {
+    const grouped = groupWordsByAffix(["ape"]);
+    expect(grouped.get("contains:ape")).toBeUndefined();
+  });
+
+  it("does not let a blocked term's relatives leak through grouping", () => {
+    // "rape" is blocked, so it never enters the corpus; grouping only ever sees
+    // clean words, and matchesRule membership keeps "ape" a valid contains value.
+    const grouped = groupWordsByAffix(["grape", "escape"]);
+    expect(grouped.get("contains:ape") ?? []).toEqual(expect.arrayContaining(["grape", "escape"]));
   });
 });
 

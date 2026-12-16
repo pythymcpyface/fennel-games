@@ -32,7 +32,7 @@ import {
 } from "../src/games/lowball/content-build.ts";
 import { matchesRule, type CategoryRule } from "../src/games/lowball/types.ts";
 
-const PACK_VERSION = "1.2.0";
+const PACK_VERSION = "1.3.0";
 const TARGET_PUZZLES = 120;
 /** Hard floor: a shipped pack must offer at least this many days (REQ-046). */
 const MIN_PUZZLES = 120;
@@ -93,7 +93,7 @@ async function main(): Promise<void> {
   for (const [, list] of viable) for (const w of list) needed.add(w);
 
   process.stdout.write(
-    `lowball: ${words.length} corpus words, ${groups.size} affix groups, ` +
+    `lowball: ${words.length} corpus words, ${groups.size} candidate groups, ` +
       `${viable.length} in the ${MIN_ANSWERS}..${MAX_ANSWERS} band, ${needed.size} words to rank\n`,
   );
 
@@ -107,7 +107,7 @@ async function main(): Promise<void> {
   const candidates: Candidate[] = [];
   const rejections = new Map<GateFailure, number>();
   for (const [key, list] of viable) {
-    const [type, value] = key.split(":") as ["prefix" | "suffix", string];
+    const [type, value] = key.split(":") as ["prefix" | "suffix" | "contains", string];
     const scored: ScoredWord[] = [...list].sort().map((w) => ({
       word: w,
       rank: ranks.get(w) ?? null,
@@ -130,49 +130,54 @@ async function main(): Promise<void> {
 
   // Deterministic ordering. Sorting by a hash of the rule rather than
   // alphabetically spreads the selected categories across the alphabet and across
-  // both affix types: a plain lexical sort would ship 120 categories all beginning
-  // "ab..."/"ac...", which reads as broken variety even though each is individually
-  // fair. Hash ordering is stable across runs, so historical days do not shift.
+  // all three rule families: a plain lexical sort would ship 120 categories all
+  // beginning "ab..."/"ac...", which reads as broken variety even though each is
+  // individually fair. Hash ordering is stable across runs, so historical days do
+  // not shift.
   //
-  // Suffix categories are interleaved ahead of prefixes at a 1:1 ratio while supply
-  // allows. Left unweighted the pack skews ~76% prefix simply because more prefix
-  // groups fall in the size band, and prefix categories play worse: "words starting
-  // with abu" is a weaker prompt than "words ending in ugh".
-  const isPrefixOrSuffix = (r: CategoryRule): r is { kind: "prefix" | "suffix"; value: string } =>
-    r.kind === "prefix" || r.kind === "suffix";
-  // Hash input reproduces the pre-refactor format verbatim (`lowball|<type>|<value>`,
-  // pipe-separated in three parts) so regenerating the pack after this refactor
-  // selects the SAME 120 categories rather than reshuffling the daily rotation as
-  // a side effect of a type change alone.
+  // The three families are rotated one-at-a-time (suffix → prefix → contains,
+  // skipping exhausted families) while supply allows. Left unweighted the pack
+  // skews toward prefixes simply because more prefix groups fall in the size band,
+  // and prefix categories play worse: "words starting with abu" is a weaker prompt
+  // than "words ending in ugh".
+  //
+  // Rules with a plain string value (prefix/suffix/contains) hash via the
+  // `lowball|<type>|<value>` pipe format, reproduced verbatim from the pre-
+  // refactor generator so regenerating the pack selects the SAME historical
+  // categories for unchanged rules rather than reshuffling the daily rotation as
+  // a side effect of a type change alone. `contains` joins the same format; its
+  // hashes are new because contains categories did not exist before.
+  const isStringValued = (r: CategoryRule): r is { kind: "prefix" | "suffix" | "contains"; value: string } =>
+    r.kind === "prefix" || r.kind === "suffix" || r.kind === "contains";
   const ruleHashInput = (r: CategoryRule): string =>
-    isPrefixOrSuffix(r) ? `${r.kind}|${r.value}` : JSON.stringify(r);
+    isStringValued(r) ? `${r.kind}|${r.value}` : JSON.stringify(r);
   const ruleKey = (r: CategoryRule): string =>
-    isPrefixOrSuffix(r) ? `${r.kind}:${r.value}` : JSON.stringify(r);
+    isStringValued(r) ? `${r.kind}:${r.value}` : JSON.stringify(r);
   const byHash = (a: Candidate, b: Candidate): number => {
     const ha = fnv1a32(`lowball|${ruleHashInput(a.rule)}`);
     const hb = fnv1a32(`lowball|${ruleHashInput(b.rule)}`);
     return ha - hb || ruleKey(a.rule).localeCompare(ruleKey(b.rule));
   };
-  const isFlagship = (c: Candidate): boolean =>
-    isPrefixOrSuffix(c.rule) && c.rule.kind === "suffix" && c.rule.value === "ugh";
-  const suffixes = candidates
-    .filter((c) => isPrefixOrSuffix(c.rule) && c.rule.kind === "suffix" && !isFlagship(c))
-    .sort(byHash);
-  const prefixes = candidates
-    .filter((c) => isPrefixOrSuffix(c.rule) && c.rule.kind === "prefix")
-    .sort(byHash);
+  const isFlagship = (c: Candidate): boolean => c.rule.kind === "suffix" && c.rule.value === "ugh";
+  const families: Candidate[][] = [
+    candidates.filter((c) => c.rule.kind === "suffix" && !isFlagship(c)).sort(byHash),
+    candidates.filter((c) => c.rule.kind === "prefix").sort(byHash),
+    candidates.filter((c) => c.rule.kind === "contains").sort(byHash),
+  ];
 
   // The "ugh" category anchors the pack: it is the archetypal Lowball prompt, with
   // `ugh`-family words as findable zero-scorers against four 100-scoring traps.
+  // (Under the ≥2-findable-zero gate it may itself be excluded; the pack then
+  // anchors on the next hash-selected suffix.)
   const flagship = candidates.filter(isFlagship);
   const selected: Candidate[] = [...flagship];
-  while (selected.length < TARGET_PUZZLES && (suffixes.length > 0 || prefixes.length > 0)) {
-    const next = suffixes.shift() ?? prefixes.shift();
-    if (next === undefined) break;
-    selected.push(next);
-    if (selected.length >= TARGET_PUZZLES) break;
-    const alt = prefixes.shift();
-    if (alt !== undefined) selected.push(alt);
+  while (selected.length < TARGET_PUZZLES && families.some((f) => f.length > 0)) {
+    for (const family of families) {
+      const next = family.shift();
+      if (next === undefined) continue;
+      selected.push(next);
+      if (selected.length >= TARGET_PUZZLES) break;
+    }
   }
   const puzzles = buildPuzzles(selected.slice(0, TARGET_PUZZLES));
 
@@ -227,7 +232,7 @@ async function main(): Promise<void> {
     datasetId: DICTIONARY_ID,
     puzzleCount: puzzles.length,
     dayBoundaryRule: "UTC",
-    fairnessGateVersion: "1.1.0",
+    fairnessGateVersion: "1.2.0",
     puzzles,
   };
   const json = JSON.stringify(pack);
@@ -245,6 +250,15 @@ async function main(): Promise<void> {
   writeFileSync(join(outDir, "lowball-words.json"), json);
   process.stdout.write(
     `lowball-words.json: ${puzzles.length} categories, ${(bytes / 1024).toFixed(1)} KiB\n`,
+  );
+
+  const familyCounts = new Map<string, number>();
+  for (const p of puzzles) familyCounts.set(p.rule.kind, (familyCounts.get(p.rule.kind) ?? 0) + 1);
+  process.stdout.write(
+    `  shipped families: ${[...familyCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([kind, n]) => `${kind}=${String(n)}`)
+      .join(", ")}\n`,
   );
 
   for (const p of puzzles.slice(0, 5)) {

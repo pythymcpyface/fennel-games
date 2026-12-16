@@ -128,9 +128,9 @@
 
 **Happy Path:**
 1. Developer runs ENTRY-003. Build Tool loads vendored GloVe 6B 50d file (gitignored, build-time only) and SCOWL corpus (wordkit, 111,676 en-GB words, FIELD-011 tiers).
-2. Build Tool enumerates candidate suffixes (length 2–4) and prefixes (length 3–4) across the corpus as candidate Affix Categories (FIELD-006/007).
+2. Build Tool enumerates candidate suffixes (length 2–4), prefixes (length 3–4), and — revised 2026-12-16 — internal substrings (length 3–4) across the corpus as candidate Affix Categories (FIELD-006/007).
 3. For each candidate category, Build Tool computes the full Answer List (TERM-009): for every corpus word matching the affix, compute FIELD-012 `gloveRank`, FIELD-011 `scowlTier`, then FIELD-009 `panelScore` (score 0 if tier > 50; if out-of-GloVe-vocabulary at tier ≤ 50, the tier's fallback — the mean in-vocabulary curve score for that tier, per the revised REQ-037; else `100 * ((5.2 - log10(rank)) / 2.2)^2.2` clamped to [0,100]), and FIELD-010 `isFindable` (`true` iff tier ≤ 50, regardless of score).
-4. Build Tool applies Fairness Gate (TERM-013): 10–36 valid answers; top score ≥45; ≥6 findable answers at tier ≤50; ≥1 findable zero-scorer; ≥5 non-zero answers spanning ≥4 distinct score values; and `parValue` greater than 0 (added by ADR-007 / REQ-042 — six criteria in total, evaluated after par computation in step 5).
+4. Build Tool applies Fairness Gate (TERM-013): 10–36 valid answers; top score ≥45; ≥6 findable answers at tier ≤50; ≥2 findable zero-scorers (revised 2026-12-16, was ≥1 — REQ-034); ≥5 non-zero answers spanning ≥4 distinct score values; and `parValue` greater than 0 (added by ADR-007 / REQ-042 — six criteria in total, evaluated after par computation in step 5).
 5. Build Tool computes FIELD-013 `parValue` as the median score of the plausibly-retrievable (findable) answer subset.
 6. Build Tool admits passing categories to the Content Pack, assigning FIELD-004 `categoryId` and FIELD-005 `categoryLabel`.
 7. Build Tool serializes the Content Pack (target ~150 KB), excluding all GloVe raw data and any intermediate corpus artifacts.
@@ -152,7 +152,7 @@
 - EDGE-012: Candidate category with exactly 10 or exactly 36 valid answers → boundary-inclusive per gate ("between 10 and 36"); admitted if inclusive bounds are met.
 - EDGE-013: Candidate category's top score exactly 45 → boundary-inclusive ("at least 45"); admitted.
 - EDGE-014: A word appears in GloVe vocabulary but with `gloveRank` such that computed raw score before clamping is negative or >100 → clamped to [0,100] per formula spec.
-- EDGE-015: A word satisfies SCOWL tier ≤50 but is absent from GloVe vocabulary → out-of-vocabulary rule dominates; score = 0; `isFindable` may still be `true` (tier condition satisfied) making it a candidate for the "findable zero-scorer" gate requirement.
+- EDGE-015: A word satisfies SCOWL tier ≤50 but is absent from GloVe vocabulary → the revised REQ-037 tier-fallback rule applies; score = the mean in-vocabulary curve score of its SCOWL tier (e.g. 2 at tier 50), so such words are normally NOT "findable zero-scorers" (they land mid-ladder); `isFindable` remains `true` (tier condition satisfied).
 
 ### JOURNEY-004: Player views score reveal with findability distinction and shares result
 

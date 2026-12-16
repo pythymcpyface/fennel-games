@@ -22,8 +22,9 @@ import { FINDABLE_MAX_TIER, matchesRule, ruleLabel } from "../src/games/lowball/
 const w = (word: string, rank: number | null, tier: number): ScoredWord => ({ word, rank, tier });
 
 /**
- * Base candidate: 12 answers, a trap at ~100, six findable answers, one findable
- * zero-scorer, and a graded ladder. Ranks are chosen to land on distinct scores.
+ * Base candidate: 13 answers, a trap at ~100, findable answers, two findable
+ * zero-scorers (the ≥2 floor of the revised REQ-034), and a graded ladder.
+ * Ranks are chosen to land on distinct scores.
  */
 function baseCandidate(): Candidate {
   return {
@@ -38,6 +39,7 @@ function baseCandidate(): Candidate {
       w("trough", 60000, 40),
       w("plough", 90000, 40),
       w("bough", 150000, 50), // findable zero-scorer: rank past the curve ceiling
+      w("hough", 400000, 50), // second findable zero-scorer (REQ-034 floor)
       w("hiccough", null, 50), // OOV findable word: takes the tier-50 fallback
       w("clough", 250000, 70), // unfindable zero-scorer (specialist tier)
       w("usquebaugh", null, 70), // unfindable zero-scorer
@@ -154,7 +156,7 @@ describe("matchesRule / ruleLabel", () => {
 describe("buildAnswers", () => {
   it("scores and flags every word, sorted high score first", () => {
     const answers = buildAnswers(baseCandidate());
-    expect(answers).toHaveLength(12);
+    expect(answers).toHaveLength(13);
     expect(answers[0].panelScore).toBeGreaterThanOrEqual(answers[1].panelScore);
     const hiccough = answers.find((a) => a.word === "hiccough");
     expect(hiccough).toBeDefined();
@@ -243,11 +245,26 @@ describe("gateFailureReason — REQ-031..035, REQ-042", () => {
 
   it("REQ-034 / TEST-059: rejects when every zero-scorer is unfindable", () => {
     const c = baseCandidate();
-    // Every findable word must score above 0. `bough` at rank 150000 already scores
-    // 0, so both it and `hiccough` need real, mid-frequency ranks to isolate this rule.
+    // Every findable word must score above 0. `bough` and `hough` score 0 at their
+    // fixture ranks, so all three low words need real, mid-frequency ranks to
+    // isolate this rule (zero count 0, not merely below the floor).
     c.words = c.words.map((x) =>
-      x.word === "hiccough" ? { ...x, rank: 8000 } : x.word === "bough" ? { ...x, rank: 20000 } : x,
+      x.word === "hiccough"
+        ? { ...x, rank: 8000 }
+        : x.word === "bough" || x.word === "hough"
+          ? { ...x, rank: 20000 }
+          : x,
     );
+    expect(gateFailureReason(c)).toBe("no_findable_zero");
+  });
+
+  it("REQ-034 (revised): rejects a lone findable zero-scorer", () => {
+    // The ≥2 floor: one findable zero makes the category a hunt for a single
+    // needle. Keep `hough` as the only findable zero; give `bough` a real rank.
+    const c = baseCandidate();
+    c.words = c.words.map((x) => (x.word === "bough" ? { ...x, rank: 20000 } : x));
+    const findableZeros = buildAnswers(c).filter((a) => a.isFindable && a.panelScore === 0);
+    expect(findableZeros).toHaveLength(1);
     expect(gateFailureReason(c)).toBe("no_findable_zero");
   });
 

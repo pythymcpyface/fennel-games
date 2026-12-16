@@ -280,7 +280,7 @@ Feature: Content Build Tool Fairness Gate admission criteria
     Given a candidate category with 20 valid answers
     And a highest panelScore of 60
     And 8 findable tier-50-or-better answers
-    And at least one findable zero-scoring answer
+    And at least two findable zero-scoring answers
     And 7 non-zero answers spanning 5 distinct score values
     And a parValue greater than 0
     When the Fairness Gate evaluates the category

@@ -61,8 +61,9 @@
 | JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: high-scoring trap (44 excluded) | REQ-032 | AC-032-2 | TEST-056 | |
 | JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: six findable answers (6 admitted) | REQ-033 | AC-033-1 | TEST-057 | |
 | JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: six findable answers (5 excluded) | REQ-033 | AC-033-2 | TEST-058 | |
-| JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: findable zero-scorer (absent) | REQ-034 | AC-034-1 | TEST-059 | |
-| JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: findable zero-scorer (present) | REQ-034 | AC-034-2 | TEST-060 | |
+| JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: findable zero-scorers (absent) | REQ-034 | AC-034-1 | TEST-059 | |
+| JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: findable zero-scorers (lone, revised 2026-12-16) | REQ-034 | AC-034-2 | TEST-060 | |
+| JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: findable zero-scorers (≥2 admitted) | REQ-034 | AC-034-3 | TEST-060b | |
 | JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: graded scoring ladder (4 non-zero excluded) | REQ-035 | AC-035-1 | TEST-061 | |
 | JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: graded scoring ladder (3 distinct values excluded) | REQ-035 | AC-035-2 | TEST-062 | |
 | JOURNEY-003: panelScore formula | FIELD-009/FIELD-012 GloVe-rank-based panelScore (100) | REQ-036 | AC-036-1 | TEST-063 | |
@@ -252,7 +253,8 @@
 | AC-033-1 | A candidate with exactly 6 findable answers is admitted | req-033-admit-findable-answers.feature |
 | AC-033-2 | A candidate with 5 findable answers is excluded | req-033-admit-findable-answers.feature |
 | AC-034-1 | A candidate whose zero-scorers are all unfindable is excluded | req-034-admit-findable-zero-scorer.feature |
-| AC-034-2 | A candidate with one findable zero-scorer at tier 50 is admitted | req-034-admit-findable-zero-scorer.feature |
+| AC-034-2 | A candidate with one findable zero-scorer at tier 50 is excluded (revised 2026-12-16) | req-034-admit-findable-zero-scorer.feature |
+| AC-034-3 | A candidate with two findable zero-scorers is admitted | req-034-admit-findable-zero-scorer.feature |
 | AC-035-1 | A candidate with only 4 non-zero answers is excluded | req-035-admit-graded-scoring-ladder.feature |
 | AC-035-2 | A candidate with 6 non-zero answers but only 3 distinct values is excluded | req-035-admit-graded-scoring-ladder.feature |
 | AC-036-1 | A high-frequency findable word scores 100 | req-036-compute-panel-score-glove-rank.feature |
