@@ -37,8 +37,8 @@ function baseCandidate(): Candidate {
       w("cough", 30000, 35),
       w("trough", 60000, 40),
       w("plough", 90000, 40),
-      w("bough", 150000, 50),
-      w("hiccough", null, 50), // findable zero-scorer (out of GloVe vocab)
+      w("bough", 150000, 50), // findable zero-scorer: rank past the curve ceiling
+      w("hiccough", null, 50), // OOV findable word: takes the tier-50 fallback
       w("clough", 250000, 70), // unfindable zero-scorer (specialist tier)
       w("usquebaugh", null, 70), // unfindable zero-scorer
     ],
@@ -57,8 +57,30 @@ describe("panelScore — REQ-036, REQ-037, REQ-038, REQ-039, REQ-040", () => {
     expect(score).toBeLessThan(20);
   });
 
-  it("REQ-037 / TEST-065: an out-of-vocabulary answer scores exactly 0", () => {
-    expect(panelScore(null, 20)).toBe(0);
+  it("REQ-037 (revised) / TEST-065: an out-of-vocabulary answer takes its tier fallback", () => {
+    // GloVe is en-US derived, the corpus en-GB: `itemise`-style spellings are
+    // absent from GloVe and must score like a typical word of their tier, not
+    // hard-zero as accidental findable-zero traps. Values are the per-tier mean
+    // of the in-vocabulary curve (calibrated 2026-12-16).
+    expect(panelScore(null, 10)).toBe(57);
+    expect(panelScore(null, 20)).toBe(26);
+    expect(panelScore(null, 35)).toBe(8);
+    expect(panelScore(null, 40)).toBe(5);
+    expect(panelScore(null, 50)).toBe(2);
+  });
+
+  it("REQ-037: fallbacks descend with tier and stay inside 0..100", () => {
+    const scores = [10, 20, 35, 40, 50].map((t) => panelScore(null, t));
+    for (let i = 0; i < scores.length; i++) {
+      expect(scores[i]).toBeGreaterThanOrEqual(0);
+      expect(scores[i]).toBeLessThanOrEqual(100);
+      if (i > 0) expect(scores[i]).toBeLessThan(scores[i - 1]);
+    }
+  });
+
+  it("REQ-038 still dominates: an OOV word above the findable tier scores 0", () => {
+    expect(panelScore(null, FINDABLE_MAX_TIER + 1)).toBe(0);
+    expect(panelScore(null, 70)).toBe(0);
   });
 
   it("REQ-038 / TEST-066: a specialist-tier answer scores exactly 0", () => {
@@ -136,8 +158,11 @@ describe("buildAnswers", () => {
     expect(answers[0].panelScore).toBeGreaterThanOrEqual(answers[1].panelScore);
     const hiccough = answers.find((a) => a.word === "hiccough");
     expect(hiccough).toBeDefined();
-    expect(hiccough?.panelScore).toBe(0);
+    expect(hiccough?.panelScore).toBe(2); // OOV tier-50 fallback, not a hard zero
     expect(hiccough?.isFindable).toBe(true);
+    const bough = answers.find((a) => a.word === "bough");
+    expect(bough?.panelScore).toBe(0); // findable zero via a rank past the curve ceiling
+    expect(bough?.isFindable).toBe(true);
     const junk = answers.find((a) => a.word === "usquebaugh");
     expect(junk?.panelScore).toBe(0);
     expect(junk?.isFindable).toBe(false);
@@ -228,11 +253,13 @@ describe("gateFailureReason — REQ-031..035, REQ-042", () => {
 
   it("REQ-035: rejects a candidate with too few non-zero answers", () => {
     const c = baseCandidate();
-    // Keep the trap and a findable zero, flatten everything between into 0 so the
-    // ladder collapses to a cliff.
+    // Keep the trap and the findable zero (bough), and flatten the six mid-ladder
+    // words to 0 via ranks past the curve ceiling, so the ladder collapses to a
+    // cliff. Rank rather than null: an OOV word would take its tier fallback
+    // under the revised REQ-037 and stay non-zero.
     c.words = c.words.map((x) =>
       ["tough", "rough", "laugh", "cough", "trough", "plough"].includes(x.word)
-        ? { ...x, rank: null }
+        ? { ...x, rank: 200000 }
         : x,
     );
     expect(gateFailureReason(c)).toBe("no_ladder");
@@ -253,6 +280,8 @@ describe("gateFailureReason — REQ-031..035, REQ-042", () => {
     // Par is the median findable score, so a majority of findable answers must
     // score 0 while the ladder still holds 5+ non-zero answers across 4+ distinct
     // values. That needs more findable words than the base fixture carries.
+    // Ranks (not null) drive the zeros: an OOV word would take its tier-20
+    // fallback under the revised REQ-037 and drag par above 0.
     const c: Candidate = {
       rule: { kind: "suffix", value: "ugh" },
       words: [
@@ -262,14 +291,14 @@ describe("gateFailureReason — REQ-031..035, REQ-042", () => {
         w("rough", 9000, 20),
         w("laugh", 25000, 35),
         // eight findable zero-scorers drag the median to 0
-        w("zeroaugh", null, 20),
-        w("zerobugh", null, 20),
-        w("zerocugh", null, 20),
-        w("zerodugh", null, 20),
-        w("zeroeugh", null, 20),
-        w("zerofugh", null, 20),
-        w("zerogugh", null, 20),
-        w("zerohugh", null, 20),
+        w("zeroaugh", 200000, 20),
+        w("zerobugh", 200000, 20),
+        w("zerocugh", 200000, 20),
+        w("zerodugh", 200000, 20),
+        w("zeroeugh", 200000, 20),
+        w("zerofugh", 200000, 20),
+        w("zerogugh", 200000, 20),
+        w("zerohugh", 200000, 20),
       ],
     };
     expect(gateFailureReason(c)).toBe("par_zero");

@@ -937,28 +937,29 @@
 
 ---
 
-### REQ-037: Score an out-of-vocabulary answer as zero
+### REQ-037: Score an out-of-vocabulary answer at its tier fallback
 - **ID:** REQ-037
-- **Title:** Assign zero to an answer absent from GloVe
+- **Title:** Assign a tier-derived fallback score to an answer absent from GloVe
 - **EARS Pattern:** Unwanted
-- **EARS Statement:** If an answer is absent from the GloVe vocabulary, then the Build Tool shall assign it a `panelScore` of 0.
-- **Inputs:** FIELD-012 gloveRank set to null
-- **Outputs:** FIELD-009 panelScore = 0
-- **Preconditions:** GloVe lookup has completed.
-- **Postconditions:** The answer records a zero score.
-- **Invariants:** Out-of-vocabulary status overrides the formula.
-- **Trigger:** Answer scoring with a null gloveRank.
+- **EARS Statement:** If an answer is absent from the GloVe vocabulary and carries a SCOWL tier of 50 or better, then the Build Tool shall assign it a `panelScore` equal to the mean curve score of in-vocabulary corpus words at that SCOWL tier.
+- **Inputs:** FIELD-012 gloveRank set to null, FIELD-011 scowlTier
+- **Outputs:** FIELD-009 panelScore = tier fallback (words table: tier 10 → 57, 20 → 26, 35 → 8, 40 → 5, 50 → 2)
+- **Preconditions:** GloVe lookup has completed; the SCOWL tier is resolved.
+- **Postconditions:** The answer records its tier's fallback score.
+- **Invariants:** REQ-038 dominates: tiers above 50 hard-zero even when gloveRank is null. The fallback table is frozen with the content-pack version.
+- **Trigger:** Answer scoring with a null gloveRank at a findable tier.
 - **Actor:** Build Tool
 - **EntityScope:** Panel Score
 - **ErrorModes:** none
 - **NFR-Tags:** NFR-004
 - **Source:** JOURNEY-003 step 3, EDGE-015
-- **Dependencies:** REQ-036
+- **Dependencies:** REQ-036, REQ-038
 - **Priority:** MUST
 - **AcceptanceCriteria:**
-  - TEST-065: Given the answer "usquebaugh" absent from GloVe, when the score is computed, then panelScore equals 0.
-- **Assumptions:** none
+  - TEST-065: Given the answer "hiccough" at SCOWL tier 50, absent from GloVe, when the score is computed, then panelScore equals 2 (the tier-50 fallback).
+- **Assumptions:** GloVe's vocabulary is en-US derived while the SCOWL corpus is en-GB; absence usually denotes a spelling variant or recent coinage rather than obscurity.
 - **OpenQuestions:** none
+- **Revision:** 2026-12-16 — revised from "score 0" (see REFINEMENT-LOG Pass 3). A post-ship audit found 141 findable shipped answers (5.4% of 2,614) hard-zeroed purely for GloVe absence (e.g. `itemise`, `snowplough`, `vape`), making them accidental findable-zero traps. Fallback values are the per-tier mean of the REQ-036 curve over in-vocabulary corpus words (calibration 2026-12-16).
 
 ---
 

@@ -64,6 +64,29 @@ rather than invented:
 **Result:** REQ count 56 (unchanged), violations 0 (unchanged). Both conditions of the
 fixed-point predicate satisfied at pass >= 2. Loop terminated.
 
+## Pass 3 — REQ-037 revision (2026-12-16)
+
+**Trigger:** Post-ship content audit during the Lowball Words quality phase. GloVe's
+400k-word vocabulary is en-US derived while the SCOWL corpus is en-GB, so the REQ-037
+hard zero punished corpus artefacts rather than obscurity: 141 findable shipped answers
+(5.4% of 2,614) scored 0 purely for GloVe absence — `itemise`, `snowplough` (en-GB
+spellings), `vape` (post-2013 coinage), `lowlier` (regular derivation) — making them
+accidental findable-zero traps no panel could actually produce.
+
+**Action:** Revised REQ-037 from "absent from GloVe → 0" to "absent from GloVe at tier
+≤50 → the tier's fallback score", where each fallback is the MEAN of the REQ-036 curve
+over in-vocabulary corpus words at that tier (calibration 2026-12-16: tier 10 → 57, 20 →
+26, 35 → 8, 40 → 5, 50 → 2). REQ-036/038/039/040 are unchanged: the rank curve, the
+tier >50 hard zero (which dominates the fallback, so (null, 70) stays 0), clamping, and
+invalid-rank → 0 all still hold. EDGE-015, JOURNEY-003 step 3, AC-037-1/TEST-065, and
+the traceability rows were updated to match. Gate impact measured before the change: 115
+of 120 shipped categories retain a findable zero via bad-rank words; the 5 that relied
+solely on OOV zeros are now excluded by REQ-034, as intended. Mirrors the countries
+domain's COUNTRY_TIER_FALLBACK design, with corpus-measured values instead of editorial
+ones.
+
+**Result:** REQ count 56 (unchanged), 1 requirement revised, 0 new violations.
+
 ## Notes carried forward
 
 - RISK-002 remains open by decision, not oversight. The Answer List being the sole runtime

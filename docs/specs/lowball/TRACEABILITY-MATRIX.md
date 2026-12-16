@@ -67,7 +67,7 @@
 | JOURNEY-003: Fairness Gate (6 criteria) | Fairness Gate criterion: graded scoring ladder (3 distinct values excluded) | REQ-035 | AC-035-2 | TEST-062 | |
 | JOURNEY-003: panelScore formula | FIELD-009/FIELD-012 GloVe-rank-based panelScore (100) | REQ-036 | AC-036-1 | TEST-063 | |
 | JOURNEY-003: panelScore formula | FIELD-009/FIELD-012 GloVe-rank-based panelScore (6) | REQ-036 | AC-036-2 | TEST-064 | |
-| JOURNEY-003: panelScore formula | BRANCH: out-of-vocabulary -> 0 | REQ-037 | AC-037-1 | TEST-065 | |
+| JOURNEY-003: panelScore formula | BRANCH: out-of-vocabulary -> tier fallback | REQ-037 | AC-037-1 | TEST-065 | |
 | JOURNEY-003: panelScore formula | BRANCH: specialist tier (FIELD-011 scowlTier) -> 0 | REQ-038 | AC-038-1 | TEST-066 | |
 | JOURNEY-003: panelScore formula | FIELD-009 clamp 0-100 (rank 1) | REQ-039 | AC-039-1 | TEST-067 | |
 | JOURNEY-003: panelScore formula | FIELD-009 clamp 0-100 (tail rank) | REQ-039 | AC-039-2 | TEST-068 | |
@@ -257,7 +257,7 @@
 | AC-035-2 | A candidate with 6 non-zero answers but only 3 distinct values is excluded | req-035-admit-graded-scoring-ladder.feature |
 | AC-036-1 | A high-frequency findable word scores 100 | req-036-compute-panel-score-glove-rank.feature |
 | AC-036-2 | A low-frequency findable word scores 6 | req-036-compute-panel-score-glove-rank.feature |
-| AC-037-1 | An out-of-vocabulary answer scores zero | req-037-score-out-of-vocabulary.feature |
+| AC-037-1 | An out-of-vocabulary findable answer scores its tier fallback | req-037-score-out-of-vocabulary.feature |
 | AC-038-1 | A specialist-tier answer scores zero despite a resolved GloVe rank | req-038-score-specialist-tier.feature |
 | AC-039-1 | A rank of 1 clamps to the maximum score of 100 | req-039-clamp-panel-score.feature |
 | AC-039-2 | A tail-vocabulary rank clamps to at least zero | req-039-clamp-panel-score.feature |

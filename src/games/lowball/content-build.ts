@@ -174,17 +174,50 @@ function scoreFromRank(rank: number): number {
   return Math.min(MAX_PANEL_SCORE, Math.max(0, Math.round(raw)));
 }
 
+// --- Out-of-vocabulary tier fallback (REQ-037, revised 2026-12-16) --------------
+//
+// GloVe's 400k-word vocabulary is en-US derived while the SCOWL corpus is en-GB,
+// so corpus words are routinely absent from GloVe for corpus reasons rather than
+// obscurity: `itemise` / `snowplough` (en-GB spellings), `vape` (post-2013
+// coinage), `lowlier` (regular derivation). An audit of the shipped pack found
+// 141 findable answers (5.4% of 2,614) hard-zeroed purely for GloVe absence —
+// accidental findable-zero traps no panel could actually produce. OOV words now
+// score like the MEAN in-vocabulary word of their tier (per-tier means of the
+// REQ-036 curve over the corpus, calibrated 2026-12-16: 56.9 / 26.2 / 8.1 / 4.6 /
+// 2.2), landing them mid-ladder instead of at the floor. This mirrors the
+// countries domain (COUNTRY_TIER_FALLBACK below) with corpus-measured values
+// instead of editorial ones.
+
+/**
+ * Mean curve score of in-vocabulary corpus words per SCOWL tier: the score an
+ * out-of-vocabulary word receives so it behaves like a typical word of its tier.
+ * Keys cover every tier present in wordkit/data/en-GB/corpus.json.
+ */
+const WORD_TIER_FALLBACK: Readonly<Record<number, number>> = { 10: 57, 20: 26, 35: 8, 40: 5, 50: 2 };
+
+/** Fallback for an OOV word at a findable tier; an unlisted tier takes the
+ *  next-rarest band's value, never a higher one — under-stating is the safe
+ *  direction if the corpus ever grows a new band. */
+function wordTierFallback(tier: number): number {
+  for (const band of [10, 20, 35, 40, 50]) if (tier <= band) return WORD_TIER_FALLBACK[band];
+  return WORD_TIER_FALLBACK[50];
+}
+
 /**
  * How many of a notional 100 people would give this answer.
  *
- * Returns 0 when the word is absent from the GloVe vocabulary (`rank === null`) or
- * sits above the findable SCOWL tier: in both cases a lay panel would never say it.
- * Any non-finite or non-positive rank also yields 0 rather than NaN (REQ-040).
+ * Words above the findable SCOWL tier score 0: a lay panel would never say them
+ * (REQ-038), and this dominates the OOV rule so (null, tier > 50) stays 0.
+ * Findable words absent from GloVe do NOT score 0 — they take their tier's
+ * fallback (wordTierFallback), since GloVe absence usually means a spelling
+ * variant or recent coinage, not obscurity (REQ-037, revised). Any non-finite or
+ * non-positive rank still yields 0 rather than NaN (REQ-040); in-vocabulary
+ * words follow the rank curve unchanged (REQ-036/039).
  */
 export function panelScore(rank: number | null, tier: number): number {
-  if (rank === null) return 0;
-  if (!Number.isFinite(rank) || rank <= 0) return 0;
   if (!isFindable(tier)) return 0;
+  if (rank === null) return wordTierFallback(tier);
+  if (!Number.isFinite(rank) || rank <= 0) return 0;
   return scoreFromRank(rank);
 }
 
@@ -569,14 +602,13 @@ export const COUNTRIES: readonly CountryEntry[] = ((): readonly CountryEntry[] =
 // --- Country panel score: GloVe rank, with a TIER FALLBACK instead of a hard
 // zero (REQ-COUNTRY-002) -------------------------------------------------------
 //
-// panelScore() (words) returns 0 for any rank === null, which is correct there:
-// GloVe's 400k-word vocabulary is large enough that absence really does mean
-// "nobody would say this". It is the wrong rule for countries: several genuinely
-// well-known names (multi-word states like "south africa", which GloVe never
-// tokenises as one word) are absent from GloVe for a corpus-tokenisation reason
-// that has nothing to do with recognisability. Falling back to a score derived
-// from the editorial tier keeps those countries scoring like their tier suggests
-// instead of like a findable-zero trap.
+// The words domain now uses the same OOV strategy (WORD_TIER_FALLBACK above),
+// but countries need their own table: several genuinely well-known names (multi-
+// word states like "south africa", which GloVe never tokenises as one word) are
+// absent from GloVe for a corpus-tokenisation reason that has nothing to do with
+// recognisability, and no corpus-mean exists for a country name. Country
+// fallbacks are therefore editorial tier judgements, which is why they sit higher
+// than the corpus-measured words table.
 
 /** Fallback score used when a country's name is absent from the GloVe corpus. */
 const COUNTRY_TIER_FALLBACK: Record<CountryTier, number> = { 10: 85, 35: 45, 50: 22, 70: 8 };

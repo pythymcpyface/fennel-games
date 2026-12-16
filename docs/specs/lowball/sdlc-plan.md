@@ -329,7 +329,7 @@
 - EDGE-012: Candidate category with exactly 10 or exactly 36 valid answers → boundary-inclusive per gate ("between 10 and 36"); admitted if inclusive bounds are met.
 - EDGE-013: Candidate category's top score exactly 45 → boundary-inclusive ("at least 45"); admitted.
 - EDGE-014: A word appears in GloVe vocabulary but with `gloveRank` such that computed raw score before clamping is negative or >100 → clamped to [0,100] per formula spec.
-- EDGE-015: A word satisfies SCOWL tier ≤50 but is absent from GloVe vocabulary → out-of-vocabulary rule dominates; score = 0; `isFindable` may still be `true` (tier condition satisfied) making it a candidate for the "findable zero-scorer" gate requirement.
+- EDGE-015: A word satisfies SCOWL tier ≤50 but is absent from GloVe vocabulary → the revised REQ-037 tier-fallback rule applies; score = the mean in-vocabulary curve score of its SCOWL tier (e.g. 8 at tier 35), so such words are normally NOT "findable zero-scorers" (they land mid-ladder); `isFindable` remains `true` (tier condition satisfied).
 
 ### JOURNEY-004: Player views score reveal with findability distinction and shares result
 

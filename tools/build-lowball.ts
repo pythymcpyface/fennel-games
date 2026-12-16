@@ -32,7 +32,7 @@ import {
 } from "../src/games/lowball/content-build.ts";
 import { matchesRule, type CategoryRule } from "../src/games/lowball/types.ts";
 
-const PACK_VERSION = "1.1.0";
+const PACK_VERSION = "1.2.0";
 const TARGET_PUZZLES = 120;
 /** Hard floor: a shipped pack must offer at least this many days (REQ-046). */
 const MIN_PUZZLES = 120;
@@ -227,7 +227,7 @@ async function main(): Promise<void> {
     datasetId: DICTIONARY_ID,
     puzzleCount: puzzles.length,
     dayBoundaryRule: "UTC",
-    fairnessGateVersion: "1.0.0",
+    fairnessGateVersion: "1.1.0",
     puzzles,
   };
   const json = JSON.stringify(pack);
