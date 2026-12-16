@@ -1,6 +1,21 @@
 # Lowball Multiplayer Architecture Investigation
 **Complete Audit Report**
 
+> **⚠️ PARTLY STALE (2026-12-16).** This report predates the shipped implementation.
+> Two areas no longer match the code:
+> 1. **Join protocol** — the display name does NOT ride in the WS URL query. The
+>    client opens the socket and sends `{type:"join", displayName}` as its first
+>    frame (privacy fix; keeps names out of Cloudflare request logs). The relay
+>    accepts sockets as *pending* and completes the join on that frame.
+>    See `workers/lowball-relay/src/room.ts` (`completeJoin`) and
+>    `src/games/lowball/multiplayer-client.ts`.
+> 2. **Dropped connections** — there is NO rejoin-after-drop / resume protocol.
+>    A disconnected player's slot is kept for roster bookkeeping (`isConnected:
+>    false`) but cannot be reclaimed by the same client; the UI offers a
+>    "Leave room" escape hatch and a fresh room must be created.
+>
+> Everything else here (engine purity, type system, bundling analysis) remains accurate.
+
 **Date:** 2026-09-11  
 **Project:** Fennel Games - feature/lowball-multiplayer  
 **Scope:** Comprehensive codebase analysis for multiplayer integration points  

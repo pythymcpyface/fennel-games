@@ -42,8 +42,28 @@ export class Hub {
       }
     }
     this.pruneOldResults();
-    window.addEventListener("hashchange", () => this.route());
+    window.addEventListener("hashchange", this.onHashChange);
     this.route();
+  }
+
+  /** Bound once so stop() can remove the exact listener start() added. */
+  private readonly onHashChange = (): void => this.route();
+
+  /**
+   * Detach the hub: remove the hashchange listener, tear down the active game
+   * (unmount hook), and stop the dashboard countdown. Needed for clean
+   * re-initialisation (tests, hot reload) — without it a second Hub would
+   * double-route every navigation.
+   */
+  stop(): void {
+    window.removeEventListener("hashchange", this.onHashChange);
+    this.active?.unmount?.();
+    this.active = null;
+    this.juiceObserver?.disconnect();
+    this.juiceObserver = null;
+    this.retentionObserver?.disconnect();
+    this.retentionObserver = null;
+    clearInterval(this.countdownTimer);
   }
 
   /**
@@ -92,6 +112,9 @@ export class Hub {
   }
 
   private showHub(): void {
+    // Release game-held resources (timers, MP sockets) before the view goes
+    // away — otherwise a Lowball multiplayer session lingers as a ghost player.
+    this.active?.unmount?.();
     this.active = null;
     this.juiceObserver?.disconnect();
     this.juiceObserver = null;
@@ -118,6 +141,9 @@ export class Hub {
     this.retentionObserver?.disconnect();
     this.retentionObserver = null;
     clearInterval(this.countdownTimer);
+    // Same teardown contract as showHub(): the outgoing game releases its
+    // resources before its DOM is replaced.
+    this.active?.unmount?.();
     this.root.innerHTML = "";
     // REQ-036: pass roomCode into services so the lowball plugin can pre-fill
     // the join screen. All other 49 games receive services without roomCode (REQ-037).

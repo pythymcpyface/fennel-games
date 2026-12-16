@@ -66,4 +66,11 @@ export interface GameInstance {
   render(): void;
   /** current day result for the hub dashboard. */
   currentResult(): DailyResult;
+  /**
+   * Optional teardown hook. The hub calls it when the game is torn down
+   * (navigation to hub or another game). Games holding external resources —
+   * timers, WebSocket connections — MUST release them here; without it a
+   * multiplayer session outlives the view as a ghost on the relay.
+   */
+  unmount?(): void;
 }

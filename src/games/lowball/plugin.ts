@@ -158,6 +158,8 @@ class Lowball implements GameInstance {
    * slot, which only covered two event types and was dropped by a new reveal).
    */
   private mpQueue: Array<() => void> = [];
+  /** Guard against double-clicked "Create Room" opening two rooms. */
+  private mpCreating = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -618,6 +620,18 @@ class Lowball implements GameInstance {
 
   /** Connect the WebSocket after the user types their display name. */
   private connectMp(displayName: string): void {
+    // A previous socket (double-clicked Join, or a failed earlier attempt)
+    // must not linger: an open socket without a matching UI is a ghost player
+    // holding a roster slot on the relay.
+    this.mpClient?.close();
+    this.mpClient = null;
+    // Cancel a pending error-clear re-render from the previous attempt — it
+    // would otherwise re-render over the fresh connection's view.
+    if (this.errorClearTimer !== null) {
+      clearTimeout(this.errorClearTimer);
+      this.errorClearTimer = null;
+    }
+
     const wsUrl = buildWsUrl(RELAY_BASE_URL, this.mpState.roomCode);
     const client = new MultiplayerClient((event: ClientEvent) => this.handleMpEvent(event));
     this.mpClient = client;
@@ -629,6 +643,25 @@ class Lowball implements GameInstance {
     // on first connection and rejects mismatched variants (GAME_VARIANT_MISMATCH).
     const urlWithGameId = `${wsUrl}?gameId=${encodeURIComponent(this.gameId)}`;
     client.connect(urlWithGameId, displayName);
+  }
+
+  /**
+   * Hub teardown hook (GameInstance.unmount): stop every timer and close the
+   * multiplayer socket. Without this, navigating away mid-game left the
+   * WebSocket open — a ghost player occupying a relay roster slot (rooms hold
+   * 4) — plus intervals painting a detached DOM.
+   */
+  unmount(): void {
+    this.stopTicking();
+    this.stopMpCountdown();
+    this.stopMpTicking();
+    if (this.errorClearTimer !== null) {
+      clearTimeout(this.errorClearTimer);
+      this.errorClearTimer = null;
+    }
+    this.mpClient?.close();
+    this.mpClient = null;
+    this.mpQueue = [];
   }
 
   /** Handle all server-side events (REQ-016, REQ-013, REQ-031, etc.). */
@@ -651,7 +684,12 @@ class Lowball implements GameInstance {
 
       case "player-list":
         this.mpState = { ...this.mpState, players: event.players };
-        this.renderLobby();
+        // Roster changes mid-round (a player dropped) must NOT re-render the
+        // lobby: renderLobby() has no round-active branch and would blank the
+        // live view. State-only update — the grid keeps its cards (reveals for
+        // the departed player still land via the data-slot lookup) and the
+        // next sweep-start / leaderboard render picks up the new roster.
+        if (this.mpState.phase === "lobby-wait") this.renderLobby();
         break;
 
       case "start":
@@ -680,12 +718,24 @@ class Lowball implements GameInstance {
       case "host-left":
         this.stopMpTicking();
         this.stopMpCountdown();
-        this.mpState = { ...this.mpState, errorMsg: "Host left — game ended." };
+        // Close our side of the dead room and reset to the pre-connection
+        // form so the group can immediately host/join another game. The
+        // message is deliberately persistent (no clearMpErrorSoon) — there is
+        // nothing to retry against the ended room.
+        this.mpClient?.close();
+        this.mpClient = null;
+        this.mpState = { ...freshMpState(), errorMsg: "Host left — game ended." };
         this.renderLobby();
         break;
 
-      case "error":
-        this.mpState = { ...this.mpState, errorMsg: event.reason };
+      case "error": {
+        // Never completed a join: fall back to the pre-connection form (room
+        // code stays pre-filled) so the player can retry immediately instead
+        // of staring at a dead view.
+        const base = this.mpState.mySlotIndex === -1
+          ? { ...this.mpState, phase: "idle" as const }
+          : this.mpState;
+        this.mpState = { ...base, errorMsg: event.reason };
         this.clearMpErrorSoon();
         if (this.mpState.phase === "round-active") {
           this.renderLiveRound();
@@ -693,10 +743,16 @@ class Lowball implements GameInstance {
           this.renderLobby();
         }
         break;
+      }
 
       case "close":
         if (event.code !== 1000) {
-          this.mpState = { ...this.mpState, errorMsg: `Disconnected (${event.reason || event.code})` };
+          // Same never-joined fallback as "error" above. A deliberate
+          // client.close() arrives with code 1000 and is ignored here.
+          const base = this.mpState.mySlotIndex === -1
+            ? { ...this.mpState, phase: "idle" as const }
+            : this.mpState;
+          this.mpState = { ...base, errorMsg: `Disconnected (${event.reason || event.code})` };
           this.clearMpErrorSoon();
           if (this.mpState.phase === "round-active") {
             this.renderLiveRound();
@@ -805,7 +861,12 @@ class Lowball implements GameInstance {
     this.errorClearTimer = setTimeout(() => {
       this.errorClearTimer = null;
       this.mpState = { ...this.mpState, errorMsg: "" };
-      if (this.root.isConnected) this.renderLobby();
+      if (!this.root.isConnected) return;
+      // Re-render the view the error was shown on. An unconditional
+      // renderLobby() here blanked a live round (or leaderboard) the moment a
+      // mid-round error message expired.
+      if (this.mpState.phase === "round-active") this.renderLiveRound();
+      else if (this.mpState.phase !== "round-done") this.renderLobby();
     }, 4000);
   }
 
@@ -858,6 +919,12 @@ class Lowball implements GameInstance {
     // not reset" glitch between sweeps.
     this.paintMpCountdown();
     this.countdownTimer = setInterval(() => {
+      // Detach is the teardown signal when no unmount hook ran (mirrors
+      // startTicking): stop painting a DOM that is no longer in the document.
+      if (!this.root.isConnected) {
+        this.stopMpCountdown();
+        return;
+      }
       const secsLeft = this.mpSecondsLeft();
       this.paintMpCountdown();
       // Announce at 10s, 5s for screen readers (REQ-043)
@@ -1204,6 +1271,26 @@ class Lowball implements GameInstance {
       this.root.append(list);
       this.root.append(el("p", { class: "sub", text: `${s.players.length}/4 players` }));
 
+      // Escape hatch: leave the room (abandon it, or recover from a dead
+      // connection — the relay has no rejoin-after-drop). Closes the socket
+      // so the relay frees the slot, then returns to solo daily.
+      const leaveBtn = el("button", { text: "Leave room", class: "btn btn-secondary" }) as HTMLButtonElement;
+      leaveBtn.type = "button";
+      leaveBtn.addEventListener("click", () => {
+        this.mpClient?.close();
+        this.mpClient = null;
+        this.stopMpCountdown();
+        this.stopMpTicking();
+        if (this.errorClearTimer !== null) {
+          clearTimeout(this.errorClearTimer);
+          this.errorClearTimer = null;
+        }
+        this.mpState = freshMpState();
+        this.startDaily();
+        this.render();
+      });
+      this.root.append(leaveBtn);
+
       // REQ-009: Start button only for host with ≥2 players
       if (s.isHost) {
         const startBtn = el("button", { text: "Start Game", class: "btn" }) as HTMLButtonElement;
@@ -1219,15 +1306,27 @@ class Lowball implements GameInstance {
       }
     }
 
-    setTimeout(() => (this.root.querySelector("#lb-mp-name") as HTMLInputElement | null)?.focus(), 50);
+    // Focus the field the visitor is most likely to use: the join name when a
+    // room code came from an invite link, otherwise the host name field.
+    const focusSelector = s.roomCode !== "" ? "#lb-mp-join-name" : "#lb-mp-name";
+    setTimeout(() => (this.root.querySelector(focusSelector) as HTMLInputElement | null)?.focus(), 50);
   }
 
   /** POST /create to Worker, then open WS. */
   private async createAndConnectRoom(displayName: string): Promise<void> {
+    // Double-click guard: one click = one POST = one room.
+    if (this.mpCreating) return;
+    this.mpCreating = true;
     try {
       // Use https:// for the REST call even though RELAY_BASE_URL is wss://
       const createUrl = buildHttpUrl(RELAY_BASE_URL, "/create");
-      const res = await fetch(createUrl, { method: "POST" });
+      const res = await fetch(createUrl, {
+        method: "POST",
+        // Tell the relay which variant is being hosted so the returned gameId
+        // is accurate (the WS upgrade URL remains the authoritative source —
+        // the DO adopts it when room state is created on first connection).
+        body: JSON.stringify({ gameId: this.gameId }),
+      });
       if (!res.ok) throw new Error(`create failed: ${res.status}`);
       const body = await res.json() as { roomCode: string };
       const code = body.roomCode as string;
@@ -1238,6 +1337,8 @@ class Lowball implements GameInstance {
       this.mpState = { ...this.mpState, errorMsg: "Could not create room. Check your connection." };
       this.renderLobby();
       console.error("[lowball-mp] create room error:", err);
+    } finally {
+      this.mpCreating = false;
     }
   }
 
@@ -1309,6 +1410,9 @@ class Lowball implements GameInstance {
       const reveal = s.submissions.get(p.slotIndex);
 
       const card = el("div", { class: `lb-mp-card${isMe ? " lb-mp-card-me" : ""}${isSpectating ? " lb-mp-card-spectate" : ""}` });
+      // Tag the card with its slot so updateLiveReveal can find it by identity,
+      // not by array position (the roster can shrink mid-round).
+      card.dataset.slot = String(p.slotIndex);
       card.append(el("div", { class: "lb-mp-card-name", text: p.displayName + (isMe ? " (you)" : "") + (p.isHost ? " ★" : "") }));
 
       if (reveal) {
@@ -1375,8 +1479,11 @@ class Lowball implements GameInstance {
   private updateLiveReveal(slotIndex: number): void {
     const reveal = this.mpState.submissions.get(slotIndex);
     if (!reveal) return;
-    const cards = this.root.querySelectorAll(".lb-mp-card");
-    const card = Array.from(cards).find((_, i) => this.mpState.players[i]?.slotIndex === slotIndex);
+    // Look the card up by its slot tag, NOT by array position: the players
+    // roster can shrink mid-round (the relay filters disconnected players out
+    // of player-list) while the DOM still shows the full grid — positional
+    // mapping would then paint the reveal onto the wrong card, or none.
+    const card = this.root.querySelector(`.lb-mp-card[data-slot="${slotIndex}"]`);
     if (!card) return;
 
     // Update pending → revealed
