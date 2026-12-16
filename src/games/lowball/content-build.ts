@@ -411,10 +411,21 @@ export interface CountryEntry {
    * fallback score when the name is out of vocabulary.
    */
   tier: CountryTier;
+  /**
+   * Optional render form (2026-12-16): set for multi-word or punctuated names
+   * ("unitedstates" → "United States"). Omitted entries render as the
+   * capitalised `name`. Normalisation/matching never uses this.
+   */
+  display?: string;
 }
 
 /**
- * All sovereign state names, normalised to lowercase a-z with spaces removed.
+ * All 193 UN member states (strict — non-members like Kosovo, Taiwán and
+ * Vatican City are excluded; user decision 2026-12-16), normalised to lowercase
+ * a-z with spaces removed, under their common English names (what a Pointless
+ * panel would say: North Macedonia, Czech Republic, Ivory Coast, Timor-Leste,
+ * Cape Verde). `display` carries the readable form for multi-word/punctuated
+ * names; matching always uses `name`.
  * Tier: 10 = universally known, 35 = well-known, 50 = findable, 70 = specialist.
  * Duplicates resolved by COUNTRIES (first-seen wins, lower tier kept).
  */
@@ -442,10 +453,13 @@ export const COUNTRY_LIST: readonly CountryEntry[] = [
   { name: "iceland",       tier: 10 }, { name: "libya",       tier: 10 },
   { name: "yemen",         tier: 10 },
   // tier 10 — universally known, multi-word (normalize() strips the space)
-  { name: "unitedkingdom", tier: 10 }, { name: "unitedstates", tier: 10 },
-  { name: "southafrica",   tier: 10 }, { name: "newzealand",   tier: 10 },
-  { name: "saudiarabia",   tier: 10 }, { name: "southkorea",   tier: 10 },
-  { name: "northkorea",    tier: 10 },
+  { name: "unitedkingdom", tier: 10, display: "United Kingdom" },
+  { name: "unitedstates",  tier: 10, display: "United States" },
+  { name: "southafrica",   tier: 10, display: "South Africa" },
+  { name: "newzealand",    tier: 10, display: "New Zealand" },
+  { name: "saudiarabia",   tier: 10, display: "Saudi Arabia" },
+  { name: "southkorea",    tier: 10, display: "South Korea" },
+  { name: "northkorea",    tier: 10, display: "North Korea" },
   // tier 35 — well-known
   { name: "romania",       tier: 35 }, { name: "hungary",     tier: 35 },
   { name: "austria",       tier: 35 }, { name: "switzerland", tier: 35 },
@@ -453,39 +467,42 @@ export const COUNTRY_LIST: readonly CountryEntry[] = [
   { name: "ireland",       tier: 35 }, { name: "thailand",    tier: 35 },
   { name: "vietnam",       tier: 35 }, { name: "malaysia",    tier: 35 },
   { name: "singapore",     tier: 35 }, { name: "philippines", tier: 35 },
-  { name: "taiwan",        tier: 35 }, { name: "afghanistan", tier: 35 },
-  { name: "morocco",       tier: 35 }, { name: "algeria",     tier: 35 },
-  { name: "angola",        tier: 35 }, { name: "tanzania",    tier: 35 },
-  { name: "mozambique",    tier: 35 }, { name: "zimbabwe",    tier: 35 },
-  { name: "cameroon",      tier: 35 }, { name: "uganda",      tier: 35 },
-  { name: "sudan",         tier: 35 }, { name: "senegal",     tier: 35 },
-  { name: "tunisia",       tier: 35 }, { name: "syria",       tier: 35 },
-  { name: "jordan",        tier: 35 }, { name: "lebanon",     tier: 35 },
-  { name: "bolivia",       tier: 35 }, { name: "ecuador",     tier: 35 },
-  { name: "uruguay",       tier: 35 }, { name: "paraguay",    tier: 35 },
-  { name: "croatia",       tier: 35 }, { name: "serbia",      tier: 35 },
-  { name: "slovakia",      tier: 35 }, { name: "bulgaria",    tier: 35 },
-  { name: "lithuania",     tier: 35 }, { name: "latvia",      tier: 35 },
-  { name: "estonia",       tier: 35 }, { name: "slovenia",    tier: 35 },
-  { name: "albania",       tier: 35 }, { name: "georgia",     tier: 35 },
-  { name: "armenia",       tier: 35 }, { name: "azerbaijan",  tier: 35 },
-  { name: "kazakhstan",    tier: 35 }, { name: "uzbekistan",  tier: 35 },
-  { name: "cambodia",      tier: 35 }, { name: "nepal",       tier: 35 },
-  { name: "myanmar",       tier: 35 }, { name: "somalia",     tier: 35 },
-  { name: "chad",          tier: 35 }, { name: "madagascar",  tier: 35 },
-  { name: "zambia",        tier: 35 }, { name: "malawi",      tier: 35 },
-  { name: "rwanda",        tier: 35 }, { name: "haiti",       tier: 35 },
-  { name: "jamaica",       tier: 35 }, { name: "liberia",     tier: 35 },
+  { name: "afghanistan",   tier: 35 }, { name: "morocco",     tier: 35 },
+  { name: "algeria",       tier: 35 }, { name: "angola",      tier: 35 },
+  { name: "tanzania",      tier: 35 }, { name: "mozambique",  tier: 35 },
+  { name: "zimbabwe",      tier: 35 }, { name: "cameroon",    tier: 35 },
+  { name: "uganda",        tier: 35 }, { name: "sudan",       tier: 35 },
+  { name: "senegal",       tier: 35 }, { name: "tunisia",     tier: 35 },
+  { name: "syria",         tier: 35 }, { name: "jordan",      tier: 35 },
+  { name: "lebanon",       tier: 35 }, { name: "bolivia",     tier: 35 },
+  { name: "ecuador",       tier: 35 }, { name: "uruguay",     tier: 35 },
+  { name: "paraguay",      tier: 35 }, { name: "croatia",     tier: 35 },
+  { name: "serbia",        tier: 35 }, { name: "slovakia",    tier: 35 },
+  { name: "bulgaria",      tier: 35 }, { name: "lithuania",   tier: 35 },
+  { name: "latvia",        tier: 35 }, { name: "estonia",     tier: 35 },
+  { name: "slovenia",      tier: 35 }, { name: "albania",     tier: 35 },
+  { name: "georgia",       tier: 35 }, { name: "armenia",     tier: 35 },
+  { name: "azerbaijan",    tier: 35 }, { name: "kazakhstan",  tier: 35 },
+  { name: "uzbekistan",    tier: 35 }, { name: "cambodia",    tier: 35 },
+  { name: "nepal",         tier: 35 }, { name: "myanmar",     tier: 35 },
+  { name: "somalia",       tier: 35 }, { name: "chad",        tier: 35 },
+  { name: "madagascar",    tier: 35 }, { name: "zambia",      tier: 35 },
+  { name: "malawi",        tier: 35 }, { name: "rwanda",      tier: 35 },
+  { name: "haiti",         tier: 35 }, { name: "jamaica",     tier: 35 },
+  { name: "liberia",       tier: 35 },
   // tier 35 — well-known, multi-word
-  { name: "srilanka",      tier: 35 }, { name: "costarica",   tier: 35 },
-  { name: "czechrepublic", tier: 35 }, { name: "dominicanrepublic", tier: 35 },
-  { name: "unitedarabemirates", tier: 35 },
+  { name: "srilanka",      tier: 35, display: "Sri Lanka" },
+  { name: "costarica",     tier: 35, display: "Costa Rica" },
+  { name: "czechrepublic", tier: 35, display: "Czech Republic" },
+  { name: "dominicanrepublic", tier: 35, display: "Dominican Republic" },
+  { name: "unitedarabemirates", tier: 35, display: "United Arab Emirates" },
+  { name: "bosniaandherzegovina", tier: 35, display: "Bosnia and Herzegovina" },
   // tier 50 — findable, less prominent (includes the small-island states that
   // were previously mis-tiered 70 despite being in the GloVe corpus — see
   // REQ-COUNTRY-002)
   { name: "mongolia",      tier: 50 }, { name: "belarus",     tier: 50 },
-  { name: "moldova",       tier: 50 }, { name: "kosovo",      tier: 50 },
-  { name: "macedonia",     tier: 50 }, { name: "montenegro",  tier: 50 },
+  { name: "moldova",       tier: 50 }, { name: "montenegro",  tier: 50 },
+  { name: "northmacedonia", tier: 50, display: "North Macedonia" },
   { name: "tajikistan",    tier: 50 }, { name: "kyrgyzstan",  tier: 50 },
   { name: "turkmenistan",  tier: 50 }, { name: "laos",        tier: 50 },
   { name: "bhutan",        tier: 50 }, { name: "maldives",    tier: 50 },
@@ -495,7 +512,7 @@ export const COUNTRY_LIST: readonly CountryEntry[] = [
   { name: "mali",          tier: 50 }, { name: "niger",       tier: 50 },
   { name: "guinea",        tier: 50 }, { name: "gabon",       tier: 50 },
   { name: "botswana",      tier: 50 }, { name: "lesotho",     tier: 50 },
-  { name: "swaziland",     tier: 50 }, { name: "namibia",     tier: 50 },
+  { name: "eswatini",      tier: 50 }, { name: "namibia",     tier: 50 },
   { name: "suriname",      tier: 50 }, { name: "guyana",      tier: 50 },
   { name: "belize",        tier: 50 }, { name: "honduras",    tier: 50 },
   { name: "nicaragua",     tier: 50 }, { name: "guatemala",   tier: 50 },
@@ -513,20 +530,30 @@ export const COUNTRY_LIST: readonly CountryEntry[] = [
   { name: "dominica",      tier: 50 }, { name: "grenada",     tier: 50 },
   { name: "barbados",      tier: 50 }, { name: "bahamas",     tier: 50 },
   { name: "fiji",          tier: 50 }, { name: "gambia",      tier: 50 },
-  { name: "mauritania",    tier: 50 },
+  { name: "mauritania",    tier: 50 }, { name: "antiguaandbarbuda", tier: 50, display: "Antigua and Barbuda" },
+  { name: "congo",         tier: 50 }, { name: "drcongo",     tier: 50, display: "DR Congo" },
+  { name: "saintlucia",    tier: 50, display: "Saint Lucia" },
   // tier 50 — findable, multi-word
-  { name: "elsalvador",    tier: 50 }, { name: "ivorycoast",  tier: 50 },
-  { name: "sierraleone",   tier: 50 }, { name: "burkinafaso", tier: 50 },
-  { name: "southsudan",    tier: 50 }, { name: "papuanewguinea", tier: 50 },
-  { name: "centralafricanrepublic", tier: 50 }, { name: "trinidadandtobago", tier: 50 },
-  { name: "vaticancity",   tier: 50 },
+  { name: "elsalvador",    tier: 50, display: "El Salvador" },
+  { name: "ivorycoast",    tier: 50, display: "Ivory Coast" },
+  { name: "sierraleone",   tier: 50, display: "Sierra Leone" },
+  { name: "burkinafaso",   tier: 50, display: "Burkina Faso" },
+  { name: "southsudan",    tier: 50, display: "South Sudan" },
+  { name: "papuanewguinea", tier: 50, display: "Papua New Guinea" },
+  { name: "centralafricanrepublic", tier: 50, display: "Central African Republic" },
+  { name: "trinidadandtobago", tier: 50, display: "Trinidad and Tobago" },
   // tier 70 — specialist / rarely mentioned
-  { name: "eswatini",      tier: 70 },
+  { name: "saintkittsandnevis", tier: 70, display: "Saint Kitts and Nevis" },
+  { name: "saintvincentandthegrenadines", tier: 70, display: "Saint Vincent and the Grenadines" },
   // tier 70 — specialist, multi-word
-  { name: "capeverde",     tier: 70 }, { name: "easttimor",   tier: 70 },
-  { name: "equatorialguinea", tier: 70 }, { name: "guineabissau", tier: 70 },
-  { name: "marshallislands", tier: 70 }, { name: "solomonislands", tier: 70 },
-  { name: "sanmarino",     tier: 70 }, { name: "saotomeandprincipe", tier: 70 },
+  { name: "capeverde",     tier: 70, display: "Cape Verde" },
+  { name: "timorleste",    tier: 70, display: "Timor-Leste" },
+  { name: "equatorialguinea", tier: 70, display: "Equatorial Guinea" },
+  { name: "guineabissau",  tier: 70, display: "Guinea-Bissau" },
+  { name: "marshallislands", tier: 70, display: "Marshall Islands" },
+  { name: "solomonislands", tier: 70, display: "Solomon Islands" },
+  { name: "sanmarino",     tier: 70, display: "San Marino" },
+  { name: "saotomeandprincipe", tier: 70, display: "São Tomé and Príncipe" },
 ];
 
 /** De-duplicated country list. First-seen wins so lower tier is always kept. */
@@ -584,6 +611,8 @@ export const COUNTRY_SUBSTRING_LENGTHS: readonly number[] = [2, 3, 4];
 /** A country name with the two signals the scoring formula needs. */
 export interface ScoredCountry {
   word: string;
+  /** Render form carried through to the pack's Answer.display (optional). */
+  display?: string;
   /** GloVe vocabulary line number, or null when OOV. */
   rank: number | null;
   /** Editorial recognisability tier (10/35/50/70). */
@@ -683,10 +712,20 @@ export function buildCountryAnswers(candidate: CountryCandidate): Answer[] {
   return candidate.words
     .map((sc) => ({
       word: sc.word,
+      // Only emit `display` when it differs from the capitalised word — keeps
+      // the pack small and the wire shape unchanged for single-word names.
+      ...(sc.display !== undefined && sc.display !== capitalise(sc.word)
+        ? { display: sc.display }
+        : {}),
       panelScore: countryPanelScore(sc.rank, sc.tier),
       isFindable: isFindable(sc.tier),
     }))
     .sort((a, b) => b.panelScore - a.panelScore || a.word.localeCompare(b.word));
+}
+
+/** "unitedstates" → "Unitedstates" — the default render for single-word names. */
+function capitalise(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 /**

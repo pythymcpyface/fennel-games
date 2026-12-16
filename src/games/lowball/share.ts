@@ -60,7 +60,10 @@ export function buildShareText(
 export function isSpoilerSafe(shareText: string, puzzle: Puzzle): boolean {
   const upper = shareText.toUpperCase();
   for (const a of puzzle.answers) {
+    // Check both forms: the normalized word AND the display form ("United
+    // States") — a leak in either is still a leak.
     if (upper.includes(a.word.toUpperCase())) return false;
+    if (a.display !== undefined && upper.includes(a.display.toUpperCase())) return false;
   }
   return true;
 }

@@ -503,6 +503,19 @@ class Lowball implements GameInstance {
   }
 
   /**
+   * Resolve a pack word to its render form (2026-12-16): the relay reports
+   * NORMALISED words ("unitedstates"), while multi-word answers carry a
+   * human-readable `display` ("United States") in the pack. Unknown words
+   * (invalid submissions) render as-is; `fallback` covers the null/timeout case.
+   */
+  private displayFor(word: string | null, fallback = "(timeout)"): string {
+    if (word === null) return fallback;
+    // `this.puzzle` may be unset in MP-only flows/tests that never loaded a pack.
+    const a = this.puzzle?.answers?.find((ans) => ans.word === word);
+    return a?.display ?? word;
+  }
+
+  /**
    * Post-round reveal. Findable zero-scorers are badged differently from unfindable
    * ones (REQ-052) so a lucky junk word is not celebrated as a genuine find.
    */
@@ -529,7 +542,7 @@ class Lowball implements GameInstance {
     for (const a of this.puzzle.answers) {
       const li = el("li", { class: "lb-answer" });
       li.append(
-        el("span", { class: "lb-answer-word", text: a.word }),
+        el("span", { class: "lb-answer-word", text: a.display ?? a.word }),
         el("span", { class: "lb-answer-score", text: String(a.panelScore) }),
       );
       if (a.panelScore === 0) {
@@ -1416,7 +1429,7 @@ class Lowball implements GameInstance {
       card.append(el("div", { class: "lb-mp-card-name", text: p.displayName + (isMe ? " (you)" : "") + (p.isHost ? " ★" : "") }));
 
       if (reveal) {
-        card.append(el("div", { class: "lb-mp-card-word", text: reveal.word ?? "(timeout)" }));
+        card.append(el("div", { class: "lb-mp-card-word", text: this.displayFor(reveal.word) }));
         card.append(el("div", { class: "lb-mp-card-score", text: String(reveal.score) }));
         card.append(el("div", { class: "lb-mp-card-total", text: `Total: ${reveal.runningTotal}` }));
       } else {
@@ -1491,14 +1504,14 @@ class Lowball implements GameInstance {
     if (pending) pending.remove();
     // Insert score if not already there
     if (!card.querySelector(".lb-mp-card-score")) {
-      card.append(el("div", { class: "lb-mp-card-word", text: reveal.word ?? "(timeout)" }));
+      card.append(el("div", { class: "lb-mp-card-word", text: this.displayFor(reveal.word) }));
       card.append(el("div", { class: "lb-mp-card-score", text: String(reveal.score) }));
       card.append(el("div", { class: "lb-mp-card-total", text: `Total: ${reveal.runningTotal}` }));
     }
     // Announce for screen readers
     const player = this.mpState.players.find((p) => p.slotIndex === slotIndex);
     if (player && this.live) {
-      this.live.textContent = `${player.displayName}: ${reveal.word ?? "timeout"}, score ${reveal.score}.`;
+      this.live.textContent = `${player.displayName}: ${this.displayFor(reveal.word, "timeout")}, score ${reveal.score}.`;
     }
   }
 

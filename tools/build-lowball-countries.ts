@@ -62,6 +62,7 @@ async function main(): Promise<void> {
 
   const scored: ScoredCountry[] = COUNTRIES.map((c) => ({
     word: c.name,
+    ...(c.display !== undefined ? { display: c.display } : {}),
     rank: ranks.get(c.name) ?? null,
     tier: c.tier,
   }));

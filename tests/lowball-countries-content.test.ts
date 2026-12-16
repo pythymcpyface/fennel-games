@@ -6,6 +6,7 @@ import {
   assertCountryPuzzlesValid,
   groupCountriesByRule,
   bestTwoFindableSum,
+  COUNTRIES,
   type CountryCandidate,
   type ScoredCountry,
 } from "../src/games/lowball/content-build.ts";
@@ -129,6 +130,63 @@ describe("buildCountryAnswers", () => {
     const answers = buildCountryAnswers(baseCountryCandidate());
     for (const a of answers) {
       expect(Object.keys(a).sort()).toEqual(["isFindable", "panelScore", "word"]);
+    }
+  });
+
+  // 2026-12-16: multi-word names render with spaces via the optional display field.
+  it("emits display for multi-word names but omits it for single-word ones", () => {
+    const candidate: CountryCandidate = {
+      rule: LAND,
+      words: [
+        { word: "unitedstates", display: "United States", rank: 500, tier: 10 },
+        { word: "iceland", rank: 300, tier: 10 },
+        // display equal to the capitalised word adds nothing — must be omitted
+        { word: "eswatini", display: "Eswatini", rank: 8000, tier: 50 },
+      ],
+    };
+    const answers = buildCountryAnswers(candidate);
+    expect(answers.find((a) => a.word === "unitedstates")?.display).toBe("United States");
+    expect(answers.find((a) => a.word === "iceland")).not.toHaveProperty("display");
+    expect(answers.find((a) => a.word === "eswatini")).not.toHaveProperty("display");
+    // Matching key stays the normalised word.
+    expect(answers.find((a) => a.display === "United States")?.word).toBe("unitedstates");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// COUNTRY_LIST integrity (2026-12-16: strict UN-193 + display audit)
+// ---------------------------------------------------------------------------
+
+describe("COUNTRY_LIST — strict UN-193", () => {
+  it("holds exactly 193 unique normalised names", () => {
+    expect(COUNTRIES).toHaveLength(193);
+    expect(new Set(COUNTRIES.map((x) => x.name)).size).toBe(193);
+    for (const x of COUNTRIES) {
+      expect(x.name).toMatch(/^[a-z]+$/);
+    }
+  });
+
+  it("excludes non-member states and the former swaziland/eswatini duplicate", () => {
+    const names = new Set(COUNTRIES.map((x) => x.name));
+    for (const excluded of ["kosovo", "taiwan", "vaticancity", "palestine", "swaziland", "macedonia", "easttimor"]) {
+      expect(names.has(excluded)).toBe(false);
+    }
+    expect(names.has("eswatini")).toBe(true);
+    expect(names.has("northmacedonia")).toBe(true);
+    expect(names.has("timorleste")).toBe(true);
+  });
+
+  it("carries display forms for every multi-word member state", () => {
+    const multiWord = COUNTRIES.filter((x) =>
+      ["unitedkingdom", "unitedstates", "bosniaandherzegovina", "antiguaandbarbuda",
+        "saintkittsandnevis", "saintlucia", "saintvincentandthegrenadines",
+        "centralafricanrepublic", "trinidadandtobago", "saotomeandprincipe",
+        "timorleste", "drcongo", "guineabissau", "ivorycoast", "czechrepublic",
+        "costarica", "capeverde"].includes(x.name));
+    expect(multiWord.length).toBeGreaterThanOrEqual(17);
+    for (const x of multiWord) {
+      expect(x.display, `${x.name} missing display`).toBeDefined();
+      expect(x.display).toMatch(/[ -]/); // multi-word forms contain a space or hyphen
     }
   });
 });

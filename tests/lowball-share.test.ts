@@ -127,6 +127,18 @@ describe("isSpoilerSafe", () => {
   it("passes text with no answer words", () => {
     expect(isSpoilerSafe("Lowball 2026-09-10 13/21", puzzle)).toBe(true);
   });
+  it("catches a DISPLAY form leaking even when the normalised word does not (2026-12-16)", () => {
+    const withDisplay: Puzzle = {
+      ...puzzle,
+      answers: [
+        ...puzzle.answers,
+        { word: "unitedstates", display: "United States", panelScore: 90, isFindable: true },
+      ],
+    };
+    expect(isSpoilerSafe("Lowball 2026-09-10 UNITED STATES", withDisplay)).toBe(false);
+    expect(isSpoilerSafe("Lowball 2026-09-10 United States", withDisplay)).toBe(false);
+    expect(isSpoilerSafe("Lowball 2026-09-10 13/21", withDisplay)).toBe(true);
+  });
 });
 
 describe("panel-score honesty — REQ-053", () => {

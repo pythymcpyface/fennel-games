@@ -194,6 +194,14 @@ export function ruleLabel(rule: CategoryRule, domain: CategoryDomain): string {
 export interface Answer {
   /** normalised, lowercase, /^[a-z]+$/ */
   word: string;
+  /**
+   * Optional human-readable form for RENDERING only (2026-12-16): multi-word
+   * country names lose their spaces during normalisation, so the pack carries
+   * "United States" alongside the normalized "unitedstates". Matching always
+   * uses `word`; every view renders `display ?? word`. Word-pack entries omit
+   * it (single tokens need no decoration).
+   */
+  display?: string;
   /** 0..100 — how many of a notional 100 people would have said this. */
   panelScore: number;
   /**
