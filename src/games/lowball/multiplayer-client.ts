@@ -90,13 +90,69 @@ export function serializeClientMessage(msg: ClientMessage): string {
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    if (!("type" in parsed) || typeof (parsed as Record<string, unknown>)["type"] !== "string") {
-      return null;
-    }
+    if (!isWireRecord(parsed)) return null;
+    const type = parsed["type"];
+    if (typeof type !== "string") return null;
+    // Deep shape validation (2026-12-16): dispatch dereferences nested fields
+    // (e.g. msg.reveal.slotIndex), so a frame with a valid `type` but a missing
+    // payload used to throw inside the WebSocket listener. Validate the fields
+    // each type actually uses; drop malformed frames instead.
+    if (!hasValidServerShape(type, parsed)) return null;
     return parsed as ServerMessage;
   } catch {
     return null;
+  }
+}
+
+// --- wire shape helpers ------------------------------------------------------
+type WireRecord = Record<string, unknown>;
+const isWireRecord = (v: unknown): v is WireRecord =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isNumArray = (v: unknown): v is number[] => Array.isArray(v) && v.every(isNum);
+
+const playerInfoOk = (v: unknown): boolean =>
+  isWireRecord(v) && isNum(v["slotIndex"]) && isStr(v["displayName"]) && isBool(v["isHost"]);
+
+function hasValidServerShape(type: string, m: WireRecord): boolean {
+  switch (type) {
+    case "joined":
+      return isNum(m["slotIndex"]) && isStr(m["displayName"]) && isBool(m["isHost"])
+        && Array.isArray(m["players"]) && m["players"].every(playerInfoOk);
+    case "player-list":
+      return Array.isArray(m["players"]) && m["players"].every(playerInfoOk)
+        && isNum(m["roomPlayerCount"]);
+    case "start":
+      return isStr(m["puzzleId"]) && isStr(m["categoryLabel"]) && isNum(m["parValue"])
+        && isWireRecord(m["rule"]);
+    case "sweep-start":
+      return isNum(m["sweepIndex"]) && isNum(m["sweepDeadlineTimestamp"]) && isNum(m["activeSlot"]);
+    case "between-sweeps":
+      return isNum(m["nextSweepIndex"]) && isNum(m["deadlineTimestamp"]) && isBool(m["canAdvance"]);
+    case "tiebreak-start":
+      return isNum(m["tiebreakRoundNumber"]) && isNumArray(m["tiedSlots"])
+        && isNum(m["sweepDeadlineTimestamp"]) && isNum(m["activeSlot"]);
+    case "reveal": {
+      const r = m["reveal"];
+      return isWireRecord(r) && isNum(r["slotIndex"]) && isStr(r["displayName"])
+        && (r["submittedWord"] === null || isStr(r["submittedWord"]))
+        && isNum(r["panelScore"]) && isStr(r["verdict"]) && isNum(r["runningTotal"]);
+    }
+    case "leaderboard":
+      return Array.isArray(m["board"]) && m["board"].every(
+        (e) => isWireRecord(e) && isNum(e["slotIndex"]) && isStr(e["displayName"])
+          && isNum(e["roundTotal"]) && isNum(e["rank"]) && isBool(e["isJointWinner"]),
+      );
+    case "host-left":
+      return true;
+    case "error":
+      return isStr(m["reason"]);
+    default:
+      // Unknown type — tolerate forward-compatible additions; dispatch's
+      // default branch ignores them.
+      return true;
   }
 }
 
@@ -137,12 +193,23 @@ export class MultiplayerClient {
   }
 
   /** Open a WebSocket to the relay, creating or joining a room. */
-  connect(wsUrl: string): void {
+  /**
+   * Open the relay connection. When `joinName` is given, the client sends
+   * {type:"join", displayName} as its FIRST frame right after open (2026-12-16
+   * privacy fix — the name no longer rides in the WS URL query where it would
+   * land in Cloudflare request logs).
+   */
+  connect(wsUrl: string, joinName?: string): void {
     if (this.ws !== null) this.close();
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
 
     ws.addEventListener("open", () => {
+      if (joinName !== undefined) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(serializeClientMessage({ type: "join", displayName: joinName }));
+        }
+      }
       this.handler({ kind: "open" });
     });
 

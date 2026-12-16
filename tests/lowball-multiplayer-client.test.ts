@@ -142,9 +142,23 @@ describe("serializeClientMessage / parseServerMessage — REQ-042", () => {
   });
 
   it("parseServerMessage handles valid sweep-start JSON", () => {
-    const raw = JSON.stringify({ type: "sweep-start", sweepIndex: 0, sweepDeadlineTimestamp: 9999999 });
+    const raw = JSON.stringify({ type: "sweep-start", sweepIndex: 0, sweepDeadlineTimestamp: 9999999, activeSlot: 0 });
     const msg = parseServerMessage(raw);
     expect(msg?.type).toBe("sweep-start");
+  });
+
+  it("parseServerMessage drops sweep-start frames missing fields dispatch reads", () => {
+    // Deep validation regression (2026-12-16): dispatch dereferences
+    // msg.activeSlot; a frame without it must be dropped, not dispatched.
+    const raw = JSON.stringify({ type: "sweep-start", sweepIndex: 0, sweepDeadlineTimestamp: 9999999 });
+    expect(parseServerMessage(raw)).toBeNull();
+  });
+
+  it("parseServerMessage drops reveal frames without a reveal payload", () => {
+    expect(parseServerMessage(JSON.stringify({ type: "reveal" }))).toBeNull();
+    expect(
+      parseServerMessage(JSON.stringify({ type: "reveal", reveal: { slotIndex: "x" } })),
+    ).toBeNull();
   });
 
   it("parseServerMessage returns null on invalid JSON", () => {

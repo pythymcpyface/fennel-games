@@ -22,8 +22,35 @@ function isGameId(value: string | null): value is "lowball" | "lowball-countries
   return value === "lowball" || value === "lowball-countries";
 }
 
-/** Max display name length, mirroring the spec (REQ-005). */
-const MAX_NAME_LEN = 20;
+
+
+// ---------------------------------------------------------------------------
+// Best-effort per-IP /create budget (abuse control, 2026-12-16).
+// Single-isolate view, not a fleet-wide hard cap, but it stops casual scripts
+// from spawning unbounded Durable Objects. CF-Connecting-IP is set by
+// Cloudflare on every inbound request; "unknown" only occurs off-Cloudflare
+// (wrangler dev), where the budget is shared — acceptable for local testing.
+// ---------------------------------------------------------------------------
+const CREATE_WINDOW_MS = 3_600_000; // 1 hour
+const CREATE_BUDGET_PER_WINDOW = 10;
+const createBudget = new Map<string, { count: number; windowStart: number }>();
+
+function allowCreate(ip: string): boolean {
+  const now = Date.now();
+  if (createBudget.size > 5000) {
+    // Purge expired windows to keep the map bounded.
+    for (const [k, rec] of createBudget) {
+      if (now - rec.windowStart > CREATE_WINDOW_MS) createBudget.delete(k);
+    }
+  }
+  const rec = createBudget.get(ip);
+  if (!rec || now - rec.windowStart > CREATE_WINDOW_MS) {
+    createBudget.set(ip, { count: 1, windowStart: now });
+    return true;
+  }
+  rec.count += 1;
+  return rec.count <= CREATE_BUDGET_PER_WINDOW;
+}
 
 /**
  * Validate room code format: exactly 6 uppercase alphanumeric chars.
@@ -80,6 +107,13 @@ export default {
     // before opening the WS (REQ-038).
     // -----------------------------------------------------------------------
     if (request.method === "POST" && path === "/create") {
+      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      if (!allowCreate(ip)) {
+        return Response.json({ error: "RATE_LIMITED" }, {
+          status: 429,
+          headers: { "Access-Control-Allow-Origin": "*" },
+        });
+      }
       let code = generateCode();
       // REQ-002: collision retry (up to 5 attempts)
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -90,7 +124,7 @@ export default {
       try {
         const body = await request.json() as { gameId?: string };
         const requestedGameId = body.gameId;
-        if (isGameId(requestedGameId ?? null)) gameId = requestedGameId;
+        if (requestedGameId !== undefined && isGameId(requestedGameId)) gameId = requestedGameId;
       } catch {
         // Empty request bodies preserve the standard Lowball default.
       }
@@ -116,16 +150,9 @@ export default {
         });
       }
 
-      // Validate display name from header or query param (supplied before WS upgrade)
-      const displayName = request.headers.get("X-Display-Name") ?? url.searchParams.get("name") ?? "";
-      const trimmed = displayName.trim();
-      if (trimmed.length === 0 || trimmed.length > MAX_NAME_LEN) {
-        // REQ-005: close with INVALID_NAME — for HTTP pre-upgrade use 400
-        return new Response(JSON.stringify({ error: "INVALID_NAME" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+      // NOTE (2026-12-16): display-name validation moved OUT of the upgrade
+      // path — the name now travels in the first WS frame, so it never appears
+      // in the request URL, CF logs, or this Worker's error responses.
 
       const requestedGameId = url.searchParams.get("gameId");
       const gameId: "lowball" | "lowball-countries" =

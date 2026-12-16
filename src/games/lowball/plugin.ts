@@ -623,9 +623,12 @@ class Lowball implements GameInstance {
     this.mpClient = client;
     this.mpState = { ...this.mpState, myDisplayName: displayName };
 
-    // Pass displayName in a query param (Worker reads it before routing to DO)
-    const urlWithName = `${wsUrl}?name=${encodeURIComponent(displayName)}&gameId=${encodeURIComponent(this.gameId)}`;
-    client.connect(urlWithName);
+    // The display name travels in the first WS frame (sent on open by the
+    // client), NOT in the URL query — keeps it out of CF request logs (2026-12-16).
+    // gameId rides the URL: the relay adopts it when the room state is created
+    // on first connection and rejects mismatched variants (GAME_VARIANT_MISMATCH).
+    const urlWithGameId = `${wsUrl}?gameId=${encodeURIComponent(this.gameId)}`;
+    client.connect(urlWithGameId, displayName);
   }
 
   /** Handle all server-side events (REQ-016, REQ-013, REQ-031, etc.). */

@@ -88,6 +88,27 @@ const SWEEP_DEADLINE_MS = MP_TURN_MS;
 const SWEEPS_TOTAL = 2;
 const MAX_TIEBREAK_ROUNDS = 2;
 
+// --- Per-socket message rate limiting (abuse control, 2026-12-16) -----------
+// Normal play is far under 5 messages per 10 s (submit/start/next plus
+// protocol noise), so this generous cap only trips on flooding scripts.
+// Best-effort per isolate: an attacker can reset the window by reconnecting,
+// but reconnection is bounded by MAX_PLAYERS per room and Cloudflare's
+// per-IP connection limits.
+const MSG_RATE_WINDOW_MS = 10_000;
+const MSG_RATE_MAX = 30;
+const msgRate = new Map<WebSocket, { count: number; windowStart: number }>();
+
+function allowMessage(ws: WebSocket): boolean {
+  const now = Date.now();
+  const rec = msgRate.get(ws);
+  if (!rec || now - rec.windowStart >= MSG_RATE_WINDOW_MS) {
+    msgRate.set(ws, { count: 1, windowStart: now });
+    return true;
+  }
+  rec.count += 1;
+  return rec.count <= MSG_RATE_MAX;
+}
+
 // ---------------------------------------------------------------------------
 // Durable Object class
 // ---------------------------------------------------------------------------
@@ -186,18 +207,11 @@ export class LowballRelayDO implements DurableObject {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
 
-    // Parse display name from header (set by the Worker entry before routing)
-    const rawName = request.headers.get("X-Display-Name") ?? url.searchParams.get("name") ?? "";
-    const nameValidation = validateDisplayNameAtDo(rawName);
-    if (!nameValidation.ok) {
-      // REQ-005: INVALID_NAME — cannot close a WS before accepting it, so accept + close
-      const { 0: client, 1: server } = new WebSocketPair();
-      this.state.acceptWebSocket(server);
-      server.send(JSON.stringify({ type: "error", reason: "INVALID_NAME" } satisfies ServerMessage));
-      server.close(1008, "INVALID_NAME");
-      return new Response(null, { status: 101, webSocket: client });
-    }
-    const displayName = nameValidation.name;
+    // NOTE (2026-12-16): the display name is NO LONGER read from the URL query
+    // or an X-Display-Name header — it travels in the first WebSocket frame
+    // ({ type: "join", displayName }) so it never lands in Cloudflare request
+    // logs or DO console output. The socket is accepted in a "pending" state
+    // (attachment { joined: false }) and completed on that first frame.
 
     // REQ-011: join-after-round-start
     if (this.roomState !== null && this.roomState.phase !== "lobby") {
@@ -251,65 +265,14 @@ export class LowballRelayDO implements DurableObject {
       return new Response(null, { status: 101, webSocket: mismatchClient });
     }
 
-    const existingNames = this.roomState.players.map((p) => p.displayName);
-    // REQ-051: disambiguate duplicate display names
-    const resolvedName = disambiguateDisplayName(displayName, existingNames);
-
-    // REQ-FIX-003: derive the slot from the lowest FREE index, not players.length.
-    // decrPlayerCount marks departed players isConnected:false but keeps the record,
-    // so players.length counts ghosts and would hand out a colliding slotIndex —
-    // shadowing a live player (and making broadcastPlayerList, which filters on
-    // isConnected, report a smaller count than reality).
-    const usedSlots = new Set(
-      this.roomState.players.filter((p) => p.isConnected).map((p) => p.slotIndex),
-    );
-    let slotIndex = 0;
-    while (usedSlots.has(slotIndex)) slotIndex += 1;
-
-    // REQ-FIX-003: host is whoever currently holds the host flag among CONNECTED
-    // players. Deriving it from `roomState === null` was fragile: any state loss
-    // silently promoted an arriving guest to host and orphaned the real one.
-    // Electing only when no connected host exists makes that impossible.
-    const hasLiveHost = this.roomState.players.some((p) => p.isConnected && p.isHost);
-    const isHost = !hasLiveHost;
-
-    const player: PlayerRecord = {
-      slotIndex,
-      displayName: resolvedName,
-      isHost,
-      sweeps: [],
-      tiebreakSweeps: [],
-      usedWords: new Set(),
-      isConnected: true,
-    };
-
-    // REQ-FIX-003: drop any stale record occupying this slot before re-adding,
-    // so repeated join/leave cycles cannot accumulate ghost players.
-    const withoutStale = this.roomState.players.filter((p) => p.slotIndex !== slotIndex);
-    this.roomState = { ...this.roomState, players: [...withoutStale, player] };
-    // REQ-FIX-001: persist slot index on the WS so it survives DO hibernation.
-    (server as unknown as { serializeAttachment(v: unknown): void }).serializeAttachment({ slotIndex });
-    // REQ-FIX-002: persist the roster so the next wake sees this player.
-    await this.save();
-
-    // Confirm join to the new player
-    const joinMsg: ServerMessage = {
-      type: "joined",
-      slotIndex,
-      displayName: resolvedName,
-      isHost,
-      players: this.roomState.players.map((p) => ({
-        slotIndex: p.slotIndex,
-        displayName: p.displayName,
-        isHost: p.isHost,
-      })),
-    };
-    server.send(JSON.stringify(joinMsg));
-
-    // REQ-008/REQ-059: broadcast updated player list to all
-    this.broadcastPlayerList();
-    // REQ-047
-    console.log(`[lowball-relay] player-joined slot=${slotIndex} name=${resolvedName}`);
+    // Accept the socket in a PENDING state: no player record, no name (2026-12-16
+    // privacy fix). The join completes when the client's first frame
+    // ({type:"join"|"create", displayName}) arrives — see completeJoin().
+    // No server message is sent here; the client's "open" event already
+    // transitions its UI, and "joined" arrives after the join frame.
+    (server as unknown as { serializeAttachment(v: unknown): void }).serializeAttachment({
+      joined: false,
+    });
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -322,6 +285,12 @@ export class LowballRelayDO implements DurableObject {
     // REQ-057: guard against non-string frames
     if (typeof messageData !== "string") {
       ws.send(JSON.stringify({ type: "error", reason: "Binary frames not supported" } satisfies ServerMessage));
+      return;
+    }
+
+    // Abuse control: drop flooding sockets instead of parsing every frame.
+    if (!allowMessage(ws)) {
+      ws.close(1008, "RATE_LIMIT");
       return;
     }
 
@@ -341,19 +310,37 @@ export class LowballRelayDO implements DurableObject {
 
     // REQ-FIX-002: rehydrate state before handling (DO may have hibernated).
     await this.load();
+    if (this.roomState === null) return;
 
     // REQ-FIX-001: read slotIndex from WS attachment (survives hibernation).
-    const attachment = (ws as unknown as { deserializeAttachment(): unknown }).deserializeAttachment() as { slotIndex?: number } | null;
+    const attachment = (ws as unknown as { deserializeAttachment(): unknown }).deserializeAttachment() as { slotIndex?: number; joined?: boolean } | null;
+
+    // First-frame join (2026-12-16 privacy fix): a pending socket must open
+    // with {type:"join"|"create", displayName} before anything else is honored.
+    if (attachment?.joined === false) {
+      await this.completeJoin(ws, msg);
+      return;
+    }
+
     const slotIndex = attachment?.slotIndex;
-    if (slotIndex === undefined || this.roomState === null) return;
+    if (slotIndex === undefined) return;
 
     switch (msg.type) {
       case "start":
         this.handleStart(ws, slotIndex);
         break;
-      case "submit":
-        this.handleSubmit(ws, slotIndex, msg.word);
+      case "submit": {
+        // Deep validation (2026-12-16): the cast above only guaranteed `type`.
+        // A {"type":"submit"} frame without a usable `word` used to throw
+        // inside normalize() during dispatch.
+        const word = (msg as { word?: unknown }).word;
+        if (typeof word !== "string" || word.length === 0 || word.length > 64) {
+          ws.send(JSON.stringify({ type: "error", reason: "INVALID_MESSAGE" } satisfies ServerMessage));
+          return;
+        }
+        this.handleSubmit(ws, slotIndex, word);
         break;
+      }
       case "next":
         if (this.roomState.phase === "between-sweeps" && this.roomState.players.find((p) => p.slotIndex === slotIndex)?.isHost) {
           await this.beginNextSweep();
@@ -368,7 +355,117 @@ export class LowballRelayDO implements DurableObject {
     await this.save();
   }
 
+  /**
+   * Complete a pending socket's join from its first frame (2026-12-16).
+   * Replaces the old upgrade-time join, which forced the display name through
+   * the URL query (and thus into Cloudflare request logs and DO console
+   * output). Everything the old fetch-time join did lives here now: name
+   * validation, duplicate disambiguation, capacity, slot allocation and host
+   * election.
+   */
+  private async completeJoin(ws: WebSocket, msg: ClientMessage): Promise<void> {
+    if (msg.type !== "join" && msg.type !== "create") {
+      ws.send(JSON.stringify({ type: "error", reason: "EXPECTED_JOIN" } satisfies ServerMessage));
+      ws.close(1008, "EXPECTED_JOIN");
+      return;
+    }
+    const rawName = (msg as { displayName?: unknown }).displayName;
+    if (typeof rawName !== "string") {
+      ws.send(JSON.stringify({ type: "error", reason: "INVALID_NAME" } satisfies ServerMessage));
+      ws.close(1008, "INVALID_NAME");
+      return;
+    }
+    const nameValidation = validateDisplayNameAtDo(rawName);
+    if (!nameValidation.ok) {
+      // REQ-005: INVALID_NAME
+      ws.send(JSON.stringify({ type: "error", reason: "INVALID_NAME" } satisfies ServerMessage));
+      ws.close(1008, "INVALID_NAME");
+      return;
+    }
+    // Re-check capacity/phase at join time — state may have changed between
+    // upgrade and first frame. Local alias keeps narrowing across awaits.
+    const rs = this.roomState;
+    if (rs === null) {
+      ws.close(1011, "NO_ROOM");
+      return;
+    }
+    if (rs.phase !== "lobby") {
+      ws.send(JSON.stringify({ type: "error", reason: "ROOM_IN_PROGRESS" } satisfies ServerMessage));
+      ws.close(1008, "ROOM_IN_PROGRESS");
+      return;
+    }
+    const connectedCount = rs.players.filter((p) => p.isConnected).length;
+    if (connectedCount >= MAX_PLAYERS) {
+      ws.send(JSON.stringify({ type: "error", reason: "ROOM_FULL" } satisfies ServerMessage));
+      ws.close(1008, "ROOM_FULL");
+      return;
+    }
+
+    const existingNames = rs.players.map((p) => p.displayName);
+    // REQ-051: disambiguate duplicate display names
+    const resolvedName = disambiguateDisplayName(nameValidation.name, existingNames);
+
+    // REQ-FIX-003: derive the slot from the lowest FREE index, not players.length.
+    // decrPlayerCount marks departed players isConnected:false but keeps the record,
+    // so players.length counts ghosts and would hand out a colliding slotIndex —
+    // shadowing a live player (and making broadcastPlayerList, which filters on
+    // isConnected, report a smaller count than reality).
+    const usedSlots = new Set(
+      rs.players.filter((p) => p.isConnected).map((p) => p.slotIndex),
+    );
+    let slotIndex = 0;
+    while (usedSlots.has(slotIndex)) slotIndex += 1;
+
+    // REQ-FIX-003: host is whoever currently holds the host flag among CONNECTED
+    // players. Electing only when no connected host exists means a state loss
+    // cannot silently promote an arriving guest over a live host.
+    const hasLiveHost = rs.players.some((p) => p.isConnected && p.isHost);
+    const isHost = !hasLiveHost;
+
+    const player: PlayerRecord = {
+      slotIndex,
+      displayName: resolvedName,
+      isHost,
+      sweeps: [],
+      tiebreakSweeps: [],
+      usedWords: new Set(),
+      isConnected: true,
+    };
+
+    // REQ-FIX-003: drop any stale record occupying this slot before re-adding,
+    // so repeated join/leave cycles cannot accumulate ghost players.
+    const withoutStale = rs.players.filter((p) => p.slotIndex !== slotIndex);
+    const updated = { ...rs, players: [...withoutStale, player] };
+    this.roomState = updated;
+    // REQ-FIX-001: persist slot index on the WS so it survives DO hibernation.
+    (ws as unknown as { serializeAttachment(v: unknown): void }).serializeAttachment({
+      joined: true,
+      slotIndex,
+    });
+    // REQ-FIX-002: persist the roster so the next wake sees this player.
+    await this.save();
+
+    // Confirm join to the new player
+    const joinMsg: ServerMessage = {
+      type: "joined",
+      slotIndex,
+      displayName: resolvedName,
+      isHost,
+      players: updated.players.map((p) => ({
+        slotIndex: p.slotIndex,
+        displayName: p.displayName,
+        isHost: p.isHost,
+      })),
+    };
+    ws.send(JSON.stringify(joinMsg));
+
+    // REQ-008/REQ-059: broadcast updated player list to all
+    this.broadcastPlayerList();
+    console.log(`[lowball-relay] player-joined slot=${slotIndex}`); // no name in logs (privacy)
+  }
+
   async webSocketClose(ws: WebSocket, code: number, _reason: string): Promise<void> {
+    msgRate.delete(ws);
     // REQ-FIX-002: rehydrate before mutating.
     await this.load();
 
@@ -482,7 +579,11 @@ export class LowballRelayDO implements DurableObject {
   private handleStart(ws: WebSocket, slotIndex: number): void {
     if (this.roomState === null) return;
     if (!canStartGame(this.roomState, slotIndex)) {
-      ws.send(JSON.stringify({ type: "error", reason: slotIndex !== 0 ? "NOT_HOST" : "NEED_MORE_PLAYERS" } satisfies ServerMessage));
+      // Post-REQ-FIX-003 the host is a FLAG, not slot 0: pick the reason from
+      // the sender's flag so a host at a reused slot doesn't get "NOT_HOST".
+      const sender = this.roomState.players.find((p) => p.slotIndex === slotIndex);
+      const reason = sender?.isHost ? "NEED_MORE_PLAYERS" : "NOT_HOST";
+      ws.send(JSON.stringify({ type: "error", reason } satisfies ServerMessage));
       return;
     }
 

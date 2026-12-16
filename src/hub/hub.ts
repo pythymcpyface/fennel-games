@@ -41,9 +41,36 @@ export class Hub {
         }
       }
     }
+    this.pruneOldResults();
     window.addEventListener("hashchange", () => this.route());
     this.route();
   }
+
+  /**
+   * Prune stale per-day result keys (2026-12-16 review fix, H1). Every game
+   * writes `result:<dayId>` once per day and nothing ever deleted them, so
+   * storage grew unboundedly (52 keys/day at full registry). Keep the newest
+   * RESULT_RETENTION_DAYS per game; older days are gone from the dashboard but
+   * stats/streaks live under separate keys and are untouched.
+   */
+  private pruneOldResults(): void {
+    const keys = this.adapter.storage.keys?.();
+    if (!keys) return;
+    const cutoff =
+      this.adapter.clock.nowMs() - Hub.RESULT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    for (const k of keys) {
+      if (!k.startsWith(STORAGE_ROOT)) continue;
+      const marker = k.indexOf(":result:");
+      if (marker === -1) continue;
+      const dayId = k.slice(marker + ":result:".length);
+      const t = Date.parse(dayId + "T00:00:00Z");
+      if (Number.isNaN(t) || t < cutoff) {
+        this.adapter.storage.remove(k);
+      }
+    }
+  }
+
+  private static readonly RESULT_RETENTION_DAYS = 90;
 
   private route(): void {
     const hash = window.location.hash.replace(/^#/, "");

@@ -17,8 +17,12 @@ export function loadAttempt<T>(
   const raw = storage.read(key);
   if (raw === null) return null;
   try {
-    const parsed = JSON.parse(raw) as { state?: unknown };
+    const parsed = JSON.parse(raw) as { schemaVersion?: unknown; state?: unknown };
     if (parsed.state === undefined) return null;
+    // Only accept saves written with a schema version this build understands.
+    // Silently misreading a future/legacy shape is worse than discarding it
+    // (the game simply starts fresh for that key).
+    if (parsed.schemaVersion !== SAVE_SCHEMA_VERSION) return null;
     return repair(parsed.state);
   } catch {
     return null;

@@ -62,6 +62,19 @@ describe("normalize — REQ-005", () => {
     expect(normalize("   ")).toBe("");
     expect(normalize("123")).toBe("");
   });
+  it("maps non-decomposable letters to ASCII spellings instead of deleting them", () => {
+    // Regression (2026-12-16): NFD cannot decompose æ/œ/ø/ł/đ/þ/ß, so the a-z
+    // filter used to DELETE them, corrupting country names.
+    expect(normalize("Sør-Varanger")).toBe("sorvaranger");
+    expect(normalize("Ærø")).toBe("aero");
+    expect(normalize("Østfold")).toBe("ostfold");
+    expect(normalize("Łódź")).toBe("lodz");
+    expect(normalize("Straße")).toBe("strasse");
+  });
+  it("ligature mapping is idempotent", () => {
+    const once = normalize("Sør-Varanger");
+    expect(normalize(once)).toBe(once);
+  });
 });
 
 describe("lookupAnswer", () => {

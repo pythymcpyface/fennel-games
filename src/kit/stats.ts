@@ -5,6 +5,11 @@ import type { StoragePort } from "./ports.ts";
 
 export const STATS_SCHEMA_VERSION = 1;
 
+// Cap the per-day history arrays (~13 months). The `played`/`won` counters
+// keep lifetime totals; the arrays only feed recency checks, so trimming them
+// bounds storage growth without losing anything meaningful.
+const DAY_HISTORY_CAP = 400;
+
 export interface Stats {
   schemaVersion: number;
   played: number;
@@ -38,20 +43,34 @@ export function isNextDay(a: string, b: string): boolean {
 
 export function recordPlayed(stats: Stats, dayId: string): Stats {
   if (stats.playedDays.includes(dayId)) return stats;
-  return { ...stats, played: stats.played + 1, playedDays: [...stats.playedDays, dayId] };
+  return {
+    ...stats,
+    played: stats.played + 1,
+    playedDays: [...stats.playedDays, dayId].slice(-DAY_HISTORY_CAP),
+  };
 }
 
 export function recordWon(stats: Stats, dayId: string): Stats {
-  if (stats.wonDays.includes(dayId)) return stats;
+  if (stats.wonDays.includes(dayId)) {
+    // Already-won day. A clock rollback followed by a jump forward can leave
+    // lastWonDay BEHIND the newest won day (the rollback-day win early-
+    // returned without updating it), which would silently break streak
+    // continuation forever. Keep lastWonDay tracking the newest won day.
+    if (stats.lastWonDay !== null && dayId > stats.lastWonDay) {
+      return { ...stats, lastWonDay: dayId };
+    }
+    return stats;
+  }
   const continues = stats.lastWonDay !== null && isNextDay(stats.lastWonDay, dayId);
   const currentStreak = continues ? stats.currentStreak + 1 : 1;
   return {
     ...stats,
     won: stats.won + 1,
-    wonDays: [...stats.wonDays, dayId],
+    wonDays: [...stats.wonDays, dayId].slice(-DAY_HISTORY_CAP),
     currentStreak,
     maxStreak: Math.max(stats.maxStreak, currentStreak),
-    lastWonDay: dayId,
+    // Never move lastWonDay backwards on an out-of-order (clock-rollback) win.
+    lastWonDay: stats.lastWonDay !== null && dayId < stats.lastWonDay ? stats.lastWonDay : dayId,
   };
 }
 

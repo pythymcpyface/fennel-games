@@ -1,0 +1,49 @@
+# Test gate (2026-12-16 review fix, P0): typecheck + unit tests on every push/PR.
+#
+# Until now nothing verified the suite in CI — a green build was the only gate,
+# and the build does not run tests or `tsc -b` typechecking. This workflow runs
+# both, and is also wired as a REQUIRED CHECK candidate for main.
+#
+# E2E (Playwright) is deliberately NOT in this workflow yet — it needs the
+# VITE_RELAY_URL secret and a built app; add a separate job once relay URL
+# injection for tests is settled (tracked follow-up).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (app)
+        run: npm run typecheck
+
+      - name: Typecheck (relay worker)
+        working-directory: workers/lowball-relay
+        run: npm ci && npm run typecheck
+
+      - name: Unit tests
+        run: npx vitest run

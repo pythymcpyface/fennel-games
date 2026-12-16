@@ -15,8 +15,12 @@ const webStorage: StoragePort = {
   write: (k, v) => {
     try {
       localStorage.setItem(k, v);
-    } catch {
-      /* quota/permission — session continues in memory upstream */
+    } catch (err) {
+      // Quota/permission failure: upstream keeps writing "successfully" to
+      // nothing. Surface it loudly in the console rather than losing data
+      // silently (2026-12-16 review fix).
+      // eslint-disable-next-line no-console
+      console.error("[web-adapter] localStorage write failed", err);
     }
   },
   remove: (k) => {
@@ -24,6 +28,13 @@ const webStorage: StoragePort = {
       localStorage.removeItem(k);
     } catch {
       /* ignore */
+    }
+  },
+  keys: () => {
+    try {
+      return Object.keys(localStorage);
+    } catch {
+      return [];
     }
   },
 };

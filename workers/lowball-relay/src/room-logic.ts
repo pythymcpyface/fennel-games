@@ -25,9 +25,13 @@ import type {
 // ---------------------------------------------------------------------------
 
 export function generateRoomCode(): string {
-  // Use 4 random bytes encoded as base-36, take last 6 chars, uppercase
+  // Use 4 random bytes encoded as base-36, take last 6 chars, uppercase.
+  // Structurally typed so this typechecks under the Worker tsconfig (no DOM
+  // lib, and @cloudflare/workers-types exposes crypto differently per version).
   const bytes = new Uint8Array(4);
-  (typeof crypto !== "undefined" ? crypto : globalThis.crypto).getRandomValues(bytes);
+  const c = (globalThis as { crypto?: { getRandomValues(b: Uint8Array): Uint8Array } }).crypto;
+  if (!c) throw new Error("generateRoomCode: no crypto.getRandomValues available");
+  c.getRandomValues(bytes);
   const n = (bytes[0]! * 16777216 + bytes[1]! * 65536 + bytes[2]! * 256 + bytes[3]!) >>> 0;
   return n.toString(36).toUpperCase().padStart(6, "0").slice(-6);
 }
@@ -200,7 +204,12 @@ export function decrPlayerCount(state: RoomState, slotIndex: number): RoomState 
 // ---------------------------------------------------------------------------
 
 export function validateDisplayNameAtDo(rawName: string): { ok: true; name: string } | { ok: false } {
-  const name = rawName.trim();
+  // Strip control characters (no display purpose; they can corrupt logs and
+  // terminals) and collapse internal whitespace before enforcing bounds.
+  const name = rawName
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (name.length === 0 || name.length > 20) return { ok: false };
   return { ok: true, name };
 }

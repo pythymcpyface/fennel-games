@@ -7,6 +7,11 @@ export interface StoragePort {
   read(key: string): string | null;
   write(key: string, value: string): void;
   remove(key: string): void;
+  /**
+   * Optional: enumerate stored keys. Implementations that support it let the
+   * hub prune stale per-day keys (result history) instead of growing forever.
+   */
+  keys?(): string[];
 }
 
 /** Clock port — the only source of "now" (core stays clock-free). */

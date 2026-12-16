@@ -15,7 +15,11 @@ export function detectPlatform(): PlatformId {
 
 export async function resolveAdapter(platform: PlatformId): Promise<PlatformAdapter> {
   if (platform === "ios" || platform === "android") {
-    const { capacitorAdapter } = await import("./cap-adapter.ts");
+    const { capacitorAdapter, hydrateCapacitorStorage } = await import("./cap-adapter.ts");
+    // CRITICAL: hydrate the sync storage cache from native Preferences BEFORE
+    // the Hub reads anything. Without this, every read returns null at boot and
+    // the first write destroys the persisted value (native progress loss).
+    await hydrateCapacitorStorage();
     return capacitorAdapter;
   }
   return webAdapter;

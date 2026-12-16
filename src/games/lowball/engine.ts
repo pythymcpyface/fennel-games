@@ -25,14 +25,27 @@ export interface SubmitOptions {
 }
 
 /**
- * Canonical form of a raw submission (REQ-005): NFC-normalised, decomposed so
- * accents can be stripped, lowercased, and reduced to a-z only. Idempotent.
+ * Canonical form of a raw submission (REQ-005): lowercased, ligature/special
+ * letters mapped to their ASCII spellings, decomposed so accents can be
+ * stripped, and reduced to a-z only. Idempotent.
+ *
+ * The pre-mapping matters because NFD decomposition cannot break down letters
+ * with no decomposed base (æ, œ, ø, ł, đ, þ, ß): without it the a-z filter
+ * DELETES them, corrupting e.g. "Sør-Varanger" → "srvaranger". Mapping to the
+ * closest ASCII spelling keeps answers searchable.
  */
 export function normalize(raw: string): string {
   return raw
+    .toLowerCase()
+    .replace(/æ/g, "ae")
+    .replace(/œ/g, "oe")
+    .replace(/ø/g, "o")
+    .replace(/ł/g, "l")
+    .replace(/đ/g, "d")
+    .replace(/þ/g, "th")
+    .replace(/ß/g, "ss")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
     .replace(/[^a-z]/g, "");
 }
 
@@ -204,8 +217,17 @@ export function selectPracticePuzzleId(
   if (!Number.isInteger(puzzleCount) || puzzleCount <= 0) return null;
   const index = fnv1a32(`${dayId}|practice|${ordinal}`) % puzzleCount;
   const id = (i: number): string => `puz-${i.toString().padStart(4, "0")}`;
-  if (puzzleCount === 1 || id(index) !== dailyPuzzleId) return id(index);
-  return id((index + 1) % puzzleCount);
+  if (puzzleCount === 1) return id(index);
+  // Step forward until we land on a non-daily puzzle. A single step is not
+  // enough: the stepped index can itself BE the daily when the pack has 3+
+  // puzzles, which would silently re-run the daily round as "practice".
+  let candidate = index;
+  for (let step = 0; step < puzzleCount; step += 1) {
+    if (id(candidate) !== dailyPuzzleId) return id(candidate);
+    candidate = (candidate + 1) % puzzleCount;
+  }
+  // Unreachable for puzzleCount >= 2; the loop always finds a non-daily index.
+  return id(index);
 }
 
 // --- Persistence repair ------------------------------------------------------
