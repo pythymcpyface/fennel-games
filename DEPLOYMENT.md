@@ -134,7 +134,7 @@ After adding the secret, push any change to `main` to trigger a rebuild that inc
 |---|---|
 | Game content / UI / rules | Push to `main` → GitHub Actions deploys automatically |
 | Relay logic (`workers/lowball-relay/src/`) | `cd workers/lowball-relay && wrangler deploy` |
-| Content pack (`public/lowball.json`) | Push to `main` (GitHub Actions) AND `wrangler deploy` (so DO uses latest pack) |
+| Content pack (`public/lowball-words.json` / `public/lowball-countries.json`) | Push to `main` (GitHub Actions) AND `wrangler deploy` (the Worker bundles both packs at build time — REQ-029) |
 | Relay URL | Update `VITE_RELAY_URL` secret → push to `main` |
 
 ---
