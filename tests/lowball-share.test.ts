@@ -90,14 +90,19 @@ describe("buildShareText — REQ-047, REQ-048", () => {
     expect(text).toContain("2026-09-10");
   });
 
-  it("uses the supplied game title instead of the 'Lowball' default", () => {
+  it("uses the supplied game title instead of the word-mode default", () => {
     const text = buildShareText(
       playRound("daily", "trough", "bough"),
       puzzle.parValue,
       "Lowball: Countries",
     );
     expect(text).toContain("Lowball: Countries");
-    expect(text).not.toMatch(/^Lowball /); // not the bare word-mode title
+    expect(text).not.toMatch(/^Lowball: Words/); // not the word-mode title
+  });
+
+  it("defaults the game title to 'Lowball: Words'", () => {
+    const text = buildShareText(playRound("daily", "trough", "bough"), puzzle.parValue);
+    expect(text).toMatch(/^Lowball: Words/);
   });
 
   it("distinguishes a win from a loss", () => {

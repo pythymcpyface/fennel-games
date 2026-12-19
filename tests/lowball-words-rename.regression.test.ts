@@ -1,6 +1,8 @@
 // Regression (2026-12-16 rename): game id "lowball" → "lowball-words",
-// display name "Lowball" → "Lowball Words". The Countries variant is
-// deliberately UNCHANGED (id "lowball-countries", name "Lowball: Countries").
+// display name "Lowball" → "Lowball Words" → "Lowball: Words" (2026-12-19
+// display-only refinement, matching "Lowball: Countries"). The Countries
+// variant is deliberately UNCHANGED (id "lowball-countries",
+// name "Lowball: Countries").
 //
 // The rename must not orphan local data or break old links:
 //  - Hub migrates fennel-games:v1:lowball:* keys to :lowball-words:* (once,
@@ -60,7 +62,7 @@ async function nav(hash: string): Promise<void> {
   await Promise.resolve();
 }
 
-describe("rename: Lowball → Lowball Words (id lowball → lowball-words)", () => {
+describe("rename: Lowball → Lowball: Words (id lowball → lowball-words)", () => {
   let hub: Hub | null = null;
 
   afterEach(() => {
@@ -72,7 +74,7 @@ describe("rename: Lowball → Lowball Words (id lowball → lowball-words)", () 
 
   it("TEST-001: plugin metas — words renamed, countries untouched", () => {
     expect(lowballPlugin.meta.id).toBe("lowball-words");
-    expect(lowballPlugin.meta.name).toBe("Lowball Words");
+    expect(lowballPlugin.meta.name).toBe("Lowball: Words");
     expect(lowballPlugin.contentPackPath).toBe("./lowball-words.json");
     // Countries variant keeps its identity exactly (user decision 2026-12-16).
     expect(lowballCountriesPlugin.meta.id).toBe("lowball-countries");
@@ -147,7 +149,7 @@ describe("rename: Lowball → Lowball Words (id lowball → lowball-words)", () 
     document.body.append(root);
     let seenRoomCode: string | undefined;
     const spy: GamePlugin = {
-      meta: { id: "lowball-words", name: "Lowball Words", tagline: "", glyph: "x", accent: "#000" },
+      meta: { id: "lowball-words", name: "Lowball: Words", tagline: "", glyph: "x", accent: "#000" },
       contentPackPath: "./none.json",
       async mount(r: HTMLElement, services: GameServices): Promise<GameInstance> {
         seenRoomCode = services.roomCode;

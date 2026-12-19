@@ -171,7 +171,7 @@ class Lowball implements GameInstance {
   /** Display title for this variant — drives the header bar and share text alike,
    *  so a countries round can never announce itself as plain "Lowball" (REQ-hub-01). */
   private get gameTitle(): string {
-    return this.gameId === "lowball-countries" ? "Lowball: Countries" : "Lowball Words";
+    return this.gameId === "lowball-countries" ? "Lowball: Countries" : "Lowball: Words";
   }
 
   // --- storage keys: two distinct namespaces, never parametrised (ADR-003) ----
@@ -1623,7 +1623,7 @@ const INVALID_LABEL: Record<InvalidReason, string> = {
 export const lowballPlugin: GamePlugin = {
   meta: {
     id: "lowball-words",
-    name: "Lowball Words",
+    name: "Lowball: Words",
     tagline: "Correct but obscure — the rarer your answer, the lower your score.",
     glyph: "🔻",
     accent: "#a78bfa",

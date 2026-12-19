@@ -30,14 +30,14 @@ export function canShare(state: AttemptState): boolean {
 
 /**
  * Build the shareable summary. Reveals only the total, the par and per-sweep bars.
- * `gameTitle` defaults to "Lowball" for the word variant; the countries variant
- * passes "Lowball: Countries" so a shared result never misrepresents which mode
- * was played (mirrors the on-screen header — REQ-hub-01).
+ * `gameTitle` defaults to "Lowball: Words" for the word variant; the countries
+ * variant passes "Lowball: Countries" so a shared result never misrepresents
+ * which mode was played (mirrors the on-screen header — REQ-hub-01).
  */
 export function buildShareText(
   state: AttemptState,
   parValue: number,
-  gameTitle: string = "Lowball",
+  gameTitle: string = "Lowball: Words",
 ): string {
   const player = state.players[state.activePlayerIndex];
   const total = totalFor(player);
@@ -82,7 +82,7 @@ export function buildMpShareText(
   board: MpLeaderboardEntry[],
   mySlotIndex: number,
   dayId: string,
-  gameTitle: string = "Lowball",
+  gameTitle: string = "Lowball: Words",
 ): string {
   const me = board.find((e) => e.slotIndex === mySlotIndex);
   if (!me) return `${gameTitle} MP ${dayId}`;

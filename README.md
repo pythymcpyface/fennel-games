@@ -10,7 +10,7 @@ and shipped as an installable **PWA + iOS + Android** app (Capacitor).
 
 | Game | Mechanic |
 |------|----------|
-| 🔠 **Lowball Words** | Score the day's word list by its LOWEST-scoring words — hunt the dullest entries. Daily mode, practice, and async multiplayer (room codes via a Cloudflare Workers relay). |
+| 🔠 **Lowball: Words** | Score the day's word list by its LOWEST-scoring words — hunt the dullest entries. Daily mode, practice, and async multiplayer (room codes via a Cloudflare Workers relay). |
 | 🌍 **Lowball Countries** | Same rules on a country-names pack. |
 
 ### Dormant (code kept, disabled in `registry.ts`)
