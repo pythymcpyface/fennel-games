@@ -7,8 +7,8 @@
 | FIELD-003 | datasetId | string | slug | — | — | `"lowball"` | No | No | Build-time constant | Must be non-empty, stable across builds |
 | FIELD-004 | categoryId | string | slug | — | — | — | No | No | Content Pack (TERM-003) | Must exist in Content Pack's category index |
 | FIELD-005 | categoryLabel | string | free text | ≤60 chars | — | — | No | No | Content Pack | Must be human-readable, non-empty |
-| FIELD-006 | affixType | enum | `"prefix"` \| `"suffix"` \| `"contains"` | 3 values | — | — | No | No | Content Pack | Must be one of enum (`"contains"` added 2026-12-16, REFINEMENT-LOG Pass 4) |
-| FIELD-007 | affixValue | string | lowercase letters | length 2–4 (suffix) or 3–4 (prefix, contains) | — | — | No | No | Content Pack | Must match affixType length rule |
+| FIELD-006 | affixType | enum | `"prefix"` \| `"suffix"` \| `"contains"` \| `"oneLetterFrom"` | 4 values | — | — | No | No | Content Pack | Must be one of enum (`"contains"` added 2026-12-16, REFINEMENT-LOG Pass 4; `"oneLetterFrom"` added 2026-12-19, REFINEMENT-LOG Pass 5) |
+| FIELD-007 | affixValue | string | lowercase letters | length 2–4 (suffix) or 3–4 (prefix, contains); exactly 4 (oneLetterFrom seed) | — | — | No | No | Content Pack | Must match affixType length rule; a oneLetterFrom seed must itself be findable (SCOWL tier ≤ 50, Pass 5 seed constraint) |
 | FIELD-008 | answerWord | string | lowercase en-GB word | 1–45 chars | — | — | No | No | User input / Content Pack Answer List (TERM-009) | Must exist in the round's Answer List to be valid |
 | FIELD-009 | panelScore | integer | — | 0–100 | score points | — | No | No | Build-time formula (TERM-006) | Must be integer in [0,100] |
 | FIELD-010 | isFindable | boolean | — | `true`/`false` | — | `false` | No | No | Build tool (SCOWL tier check) | `true` only if SCOWL tier ≤ 50 |

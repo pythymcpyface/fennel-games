@@ -22,7 +22,9 @@ import {
   assertPuzzlesValid,
   gateFailureReason,
   groupWordsByAffix,
+  groupWordsBySingleLetter,
   isBlockedWord,
+  isFindable,
   isSafeAffix,
   MIN_ANSWERS,
   MAX_ANSWERS,
@@ -32,7 +34,7 @@ import {
 } from "../src/games/lowball/content-build.ts";
 import { matchesRule, type CategoryRule } from "../src/games/lowball/types.ts";
 
-const PACK_VERSION = "1.3.0";
+const PACK_VERSION = "1.4.0";
 const TARGET_PUZZLES = 120;
 /** Hard floor: a shipped pack must offer at least this many days (REQ-046). */
 const MIN_PUZZLES = 120;
@@ -80,6 +82,10 @@ async function main(): Promise<void> {
   // Grouping delegates to the shared predicate, so build-time membership cannot
   // diverge from what the runtime engine accepts (REQ-004).
   const groups = groupWordsByAffix(words);
+  // One-letter-change family (2026-12-19): 4-letter seeds, answers differ at
+  // exactly one position. Merged into the same group map; the "oneLetterFrom:"
+  // key prefix keeps the two enumerations independent.
+  for (const [key, list] of groupWordsBySingleLetter(words)) groups.set(key, list);
 
   // Only groups already in the admissible size band are worth ranking.
   const viable = [...groups.entries()].filter(
@@ -91,6 +97,11 @@ async function main(): Promise<void> {
   );
   const needed = new Set<string>();
   for (const [, list] of viable) for (const w of list) needed.add(w);
+  // Ladder seeds are prompts, never answers, so they would otherwise never be
+  // ranked; the seed-recognisability dedup below needs their GloVe ranks.
+  for (const [key] of viable) {
+    if (key.startsWith("oneLetterFrom:")) needed.add(key.slice("oneLetterFrom:".length));
+  }
 
   process.stdout.write(
     `lowball: ${words.length} corpus words, ${groups.size} candidate groups, ` +
@@ -107,7 +118,11 @@ async function main(): Promise<void> {
   const candidates: Candidate[] = [];
   const rejections = new Map<GateFailure, number>();
   for (const [key, list] of viable) {
-    const [type, value] = key.split(":") as ["prefix" | "suffix" | "contains", string];
+    const [type, value] = key.split(":") as ["prefix" | "suffix" | "contains" | "oneLetterFrom", string];
+    // Seed constraint (2026-12-19): the ladder seed IS the puzzle prompt, so it
+    // must be a word a lay player recognises — the obscurity lives on the answer
+    // side. Findable = SCOWL tier <= 50, the same bar answers must clear.
+    if (type === "oneLetterFrom" && !isFindable(tierOf.get(value) ?? 70)) continue;
     const scored: ScoredWord[] = [...list].sort().map((w) => ({
       word: w,
       rank: ranks.get(w) ?? null,
@@ -123,32 +138,65 @@ async function main(): Promise<void> {
     candidates.push(candidate);
   }
 
-  process.stdout.write(`lowball: ${candidates.length} categories passed the fairness gate\n`);
+  // Neighbourhood dedup (2026-12-19): two distinct seeds can share an identical
+  // answer set (audit: 83 collisions among 3,128 4-letter seeds); shipping both
+  // would duplicate one category under a second label. Keep the most
+  // recognisable seed per answer set — lowest GloVe rank, then lowest SCOWL
+  // tier, then alphabetical — by visiting ladder candidates in that order and
+  // keeping the first sight of each signature.
+  const ladderPassed = candidates.filter((c) => c.rule.kind === "oneLetterFrom");
+  const affixPassed = candidates.filter((c) => c.rule.kind !== "oneLetterFrom");
+  const seedOf = (c: Candidate): string => (c.rule.kind === "oneLetterFrom" ? c.rule.value : "");
+  ladderPassed.sort((a, b) => {
+    const sa = seedOf(a);
+    const sb = seedOf(b);
+    const ra = ranks.get(sa) ?? Number.MAX_SAFE_INTEGER;
+    const rb = ranks.get(sb) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb || (tierOf.get(sa) ?? 70) - (tierOf.get(sb) ?? 70) || sa.localeCompare(sb);
+  });
+  const seenNeighbourhood = new Set<string>();
+  const ladderDeduped: Candidate[] = [];
+  for (const c of ladderPassed) {
+    const sig = c.words.map((w) => w.word).join(",");
+    if (seenNeighbourhood.has(sig)) continue;
+    seenNeighbourhood.add(sig);
+    ladderDeduped.push(c);
+  }
+  const deduped = ladderPassed.length - ladderDeduped.length;
+  const gated = [...affixPassed, ...ladderDeduped];
+
+  process.stdout.write(
+    `lowball: ${gated.length} categories passed the fairness gate` +
+      (deduped > 0 ? ` (${deduped} ladder duplicate neighbourhood(s) folded)` : "") +
+      "\n",
+  );
   for (const [reason, n] of [...rejections.entries()].sort((a, b) => b[1] - a[1])) {
     process.stdout.write(`  rejected ${String(n).padStart(5)} — ${reason}\n`);
   }
 
   // Deterministic ordering. Sorting by a hash of the rule rather than
   // alphabetically spreads the selected categories across the alphabet and across
-  // all three rule families: a plain lexical sort would ship 120 categories all
+  // all four rule families: a plain lexical sort would ship 120 categories all
   // beginning "ab..."/"ac...", which reads as broken variety even though each is
-  // individually fair. Hash ordering is stable across runs, so historical days do
-  // not shift.
+  // individually fair. Hash ordering is stable across runs, so unchanged rules
+  // keep their relative order (adding the ladder family does rebalance the
+  // rotation 40/40/40 → 30/30/30/30 — an accepted, versioned change, 1.4.0).
   //
-  // The three families are rotated one-at-a-time (suffix → prefix → contains,
-  // skipping exhausted families) while supply allows. Left unweighted the pack
-  // skews toward prefixes simply because more prefix groups fall in the size band,
-  // and prefix categories play worse: "words starting with abu" is a weaker prompt
-  // than "words ending in ugh".
+  // The four families are rotated one-at-a-time (suffix → prefix → contains →
+  // oneLetterFrom, skipping exhausted families) while supply allows. Left
+  // unweighted the pack skews toward prefixes simply because more prefix groups
+  // fall in the size band, and prefix categories play worse: "words starting
+  // with abu" is a weaker prompt than "words ending in ugh".
   //
-  // Rules with a plain string value (prefix/suffix/contains) hash via the
-  // `lowball|<type>|<value>` pipe format, reproduced verbatim from the pre-
-  // refactor generator so regenerating the pack selects the SAME historical
+  // Rules with a plain string value (prefix/suffix/contains/oneLetterFrom) hash
+  // via the `lowball|<type>|<value>` pipe format, reproduced verbatim from the
+  // pre-refactor generator so regenerating the pack selects the SAME historical
   // categories for unchanged rules rather than reshuffling the daily rotation as
-  // a side effect of a type change alone. `contains` joins the same format; its
-  // hashes are new because contains categories did not exist before.
-  const isStringValued = (r: CategoryRule): r is { kind: "prefix" | "suffix" | "contains"; value: string } =>
-    r.kind === "prefix" || r.kind === "suffix" || r.kind === "contains";
+  // a side effect of a type change alone. `contains` and `oneLetterFrom` join the
+  // same format; their hashes are new because those categories did not exist
+  // before.
+  const isStringValued = (r: CategoryRule): r is { kind: "prefix" | "suffix" | "contains" | "oneLetterFrom"; value: string } =>
+    r.kind === "prefix" || r.kind === "suffix" || r.kind === "contains" || r.kind === "oneLetterFrom";
   const ruleHashInput = (r: CategoryRule): string =>
     isStringValued(r) ? `${r.kind}|${r.value}` : JSON.stringify(r);
   const ruleKey = (r: CategoryRule): string =>
@@ -160,16 +208,17 @@ async function main(): Promise<void> {
   };
   const isFlagship = (c: Candidate): boolean => c.rule.kind === "suffix" && c.rule.value === "ugh";
   const families: Candidate[][] = [
-    candidates.filter((c) => c.rule.kind === "suffix" && !isFlagship(c)).sort(byHash),
-    candidates.filter((c) => c.rule.kind === "prefix").sort(byHash),
-    candidates.filter((c) => c.rule.kind === "contains").sort(byHash),
+    gated.filter((c) => c.rule.kind === "suffix" && !isFlagship(c)).sort(byHash),
+    gated.filter((c) => c.rule.kind === "prefix").sort(byHash),
+    gated.filter((c) => c.rule.kind === "contains").sort(byHash),
+    gated.filter((c) => c.rule.kind === "oneLetterFrom").sort(byHash),
   ];
 
   // The "ugh" category anchors the pack: it is the archetypal Lowball prompt, with
   // `ugh`-family words as findable zero-scorers against four 100-scoring traps.
   // (Under the ≥2-findable-zero gate it may itself be excluded; the pack then
   // anchors on the next hash-selected suffix.)
-  const flagship = candidates.filter(isFlagship);
+  const flagship = gated.filter(isFlagship);
   const selected: Candidate[] = [...flagship];
   while (selected.length < TARGET_PUZZLES && families.some((f) => f.length > 0)) {
     for (const family of families) {

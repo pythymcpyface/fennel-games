@@ -121,6 +121,56 @@ rejections dominated by no_trap (11,126) and no_findable_zero (1,040). Shipped p
 findable-zero count min 2 / max 10, par min 1 / max 39 / mean 7. REQ count 56
 (unchanged), 1 requirement revised (REQ-034), 2 terms/fields widened, 0 new violations.
 
+## Pass 5 — one-letter-change family + display rename (2026-12-19)
+
+**Trigger:** Owner request after the quality pass: widen the prompt range again with a
+non-affix rule family — "words one letter from a 4-letter seed" — and align the display
+label with the countries game ("Lowball: Words").
+
+**Action:** Three changes, one pack version bump (1.3.0 → 1.4.0); the fairness gate is
+UNTOUCHED (no gate version bump — every existing rule passes it unchanged):
+
+1. **oneLetterFrom family (TERM-003 revision, FIELD-006/007 widening):** new rule kind
+   `oneLetterFrom` with `value` = a 4-letter seed; answers are same-length words differing
+   at exactly one position, so the seed is never its own answer. Build-time enumeration
+   (`groupWordsBySingleLetter`) uses wildcard buckets (`<i>:prefix*suffix`) for O(n·len)
+   adjacency over 4-letter corpus words; runtime membership still delegates to the shared
+   `matchesRule` predicate, and the build-time agreement proof (soundness + completeness
+   over the full corpus) pins the two implementations together. Hash format
+   `lowball|oneLetterFrom|<seed>` joins the pipe format; existing rule hashes are
+   unchanged, so historical orderings stay stable.
+2. **Seed constraint (new, build-tool only):** the seed IS the puzzle prompt, so it must
+   be a word a lay player recognises — findable = SCOWL tier ≤ 50, the same bar answers
+   must clear. Obscurity lives on the answer side. Additionally, identical
+   neighbourhoods from distinct seeds are deduped (lowest GloVe rank, then lowest tier,
+   then alphabetical seed kept).
+3. **Family rebalance:** the pack rotation grows from three families to four
+   (suffix → prefix → contains → oneLetterFrom) at the same TARGET_PUZZLES = 120, i.e.
+   40/40/40 → 30/30/30/30. Rejected alternative: growing to 150 — the ~199 KiB pack
+   would sit against the 200 KiB REQ-045 ceiling. Display rename is display-only:
+   wire id `lowball`, storage keys and pack ids untouched (commit 8c0f76d).
+
+**Supply audit (tools/audit-ladder-supply.ts, kept in-repo as the seed-constraint
+record):** 3,128 findable-filtered 4-letter corpus words → 3,045 unique
+neighbourhoods → 1,462 in the 10–36 size band → 1,219 with findable seeds → 306 pass
+the existing six-criterion gate as-is (fails: answer_count 1,583, no_findable_zero 984,
+no_trap 152, findable_count 18, no_ladder 1, par_zero 1) — no gate tuning needed. 83
+neighbourhood collisions among 3,128 seeds. Seed-tier histogram of passers:
+t10=34 t20=54 t35=134 t40=9 t50=27 (258 findable of 306). The pool's first-letter skew
+(e:1 n:1 o:1 vs p:29 s:28 l:27) is morphology, not enumeration bias: common seeds like
+"even" (3 neighbours) and "only" (2) fall below the size band, while "team"/"west"
+neighbourhoods are all findable and die on the no_findable_zero gate. The a–s clustering
+of the 30 shipped seeds is a hash-selection coincidence on that skewed pool, invisible
+to players.
+
+**Result:** Shipped pack 1.4.0: 120 categories, 157.5 KiB (down from 172.2 — 4-letter
+answers are compact), family composition suffix=30 / prefix=30 / contains=30 /
+oneLetterFrom=30, agreement proof OK (0 soundness, 0 completeness violations), all 30
+shipped seeds highly recognisable (aces, cats, lens, done, held …). 15 new tests
+(runtime mechanics incl. seed exclusion, wildcard-bucket grouping, shipped-pack
+regression). REQ count 56 (unchanged), 0 requirements revised, 1 term + 2 fields
+widened, 0 new violations.
+
 ## Notes carried forward
 
 - RISK-002 remains open by decision, not oversight. The Answer List being the sole runtime

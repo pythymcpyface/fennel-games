@@ -63,9 +63,13 @@ export const FINDABLE_MAX_TIER = 50;
  * `prefix`/`suffix`/`contains` subsume what used to be the fixed AffixType/
  * affixValue pair; the affix alone never counts (a category of "ugh" does not
  * accept the bare word "ugh").
+ *
+ * `oneLetterFrom` (2026-12-19) names a seed word; answers differ from it at
+ * exactly one position (same length), so the seed itself is never an answer.
  */
 export type CategoryRule =
   | { kind: "prefix" | "suffix" | "contains"; value: string }
+  | { kind: "oneLetterFrom"; value: string }
   | { kind: "startsLetter" | "endsLetter" | "containsLetter" | "lacksLetter"; letter: string }
   | { kind: "letterAtLeast"; letter: string; n: number }
   | { kind: "lengthEq" | "lengthGte" | "lengthLte"; n: number }
@@ -98,6 +102,14 @@ function matchesSingleRule(word: string, rule: Exclude<CategoryRule, { kind: "al
       return word.length > rule.value.length && word.endsWith(rule.value);
     case "contains":
       return word.length > rule.value.length && word.includes(rule.value);
+    case "oneLetterFrom": {
+      // Same length, exactly one differing position. The single-diff requirement
+      // already excludes the seed itself (zero diffs) — no separate check needed.
+      if (word.length !== rule.value.length) return false;
+      let diffs = 0;
+      for (let i = 0; i < word.length; i++) if (word[i] !== rule.value[i]) diffs++;
+      return diffs === 1;
+    }
     case "startsLetter":
       return word.startsWith(rule.letter);
     case "endsLetter":
@@ -150,6 +162,8 @@ function singleRuleFragment(rule: Exclude<CategoryRule, { kind: "all" }>): strin
       return `ending in "${rule.value}"`;
     case "contains":
       return `containing "${rule.value}"`;
+    case "oneLetterFrom":
+      return `one letter from "${rule.value}"`;
     case "startsLetter":
       return `starting with "${rule.letter}"`;
     case "endsLetter":

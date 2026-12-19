@@ -110,6 +110,15 @@ export const PREFIX_LENGTHS: readonly number[] = [3, 4];
 export const CONTAINS_LENGTHS: readonly number[] = [3, 4];
 
 /**
+ * Seed length for the one-letter-change family (2026-12-19): a category is
+ * "words one letter from <seed>" — every answer has the same length as the seed
+ * and differs at exactly one position. Four letters is the shortest length with
+ * a dense enough neighbourhood to clear the fairness gate (supply audit
+ * 2026-12-19: 306 of 3,045 unique 4-letter neighbourhoods pass as-is).
+ */
+export const LADDER_SEED_LENGTH = 4;
+
+/**
  * Group words into candidate categories, keyed `"<type>:<value>"` where type is
  * `prefix`, `suffix`, or `contains` (the last added 2026-12-16; the function
  * keeps its historical name).
@@ -157,6 +166,49 @@ export function groupWordsByAffix(words: readonly string[]): Map<string, string[
   return groups;
 }
 
+
+
+/**
+ * Group words into one-letter-change candidate categories, keyed
+ * `oneLetterFrom:<seed>`: each group's members are the seed's Hamming-distance-1
+ * neighbourhood — same length, exactly one position different. The seed itself
+ * is never a member (zero diffs), mirroring the runtime predicate.
+ *
+ * Wildcard buckets keep enumeration O(sum of word lengths) rather than O(n^2):
+ * two words share a bucket pattern `<i>:prefix*suffix` iff they differ only at
+ * position i. Only LADDER_SEED_LENGTH-letter words participate; the caller has
+ * already filtered blocked terms out of `words`. Membership equivalence with
+ * `matchesRule` is proven at build time by the soundness/completeness check.
+ */
+export function groupWordsBySingleLetter(words: readonly string[]): Map<string, string[]> {
+  const pool = words.filter((w) => w.length === LADDER_SEED_LENGTH);
+  const buckets = new Map<string, string[]>();
+  for (const w of pool) {
+    for (let i = 0; i < LADDER_SEED_LENGTH; i++) {
+      const pattern = `${i}:${w.slice(0, i)}*${w.slice(i + 1)}`;
+      const list = buckets.get(pattern);
+      if (list === undefined) buckets.set(pattern, [w]);
+      else list.push(w);
+    }
+  }
+  const neighbours = new Map<string, Set<string>>();
+  for (const w of pool) neighbours.set(w, new Set());
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        neighbours.get(list[i])!.add(list[j]);
+        neighbours.get(list[j])!.add(list[i]);
+      }
+    }
+  }
+  const groups = new Map<string, string[]>();
+  for (const [seed, set] of neighbours) {
+    if (set.size === 0) continue;
+    groups.set(`oneLetterFrom:${seed}`, [...set].sort());
+  }
+  return groups;
+}
 
 
 // --- Fairness gate thresholds (frozen per content-pack version, ADR-004) ------
