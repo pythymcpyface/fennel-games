@@ -23,6 +23,10 @@ import {
   gateFailureReason,
   groupWordsByAffix,
   groupWordsBySingleLetter,
+  groupWordsByAffixPair,
+  groupWordsByPalindromeLength,
+  selectCandidatesWithQuotas,
+  WORDS_FAMILY_LABELS,
   isBlockedWord,
   isFindable,
   isSafeAffix,
@@ -34,7 +38,7 @@ import {
 } from "../src/games/lowball/content-build.ts";
 import { matchesRule, type CategoryRule } from "../src/games/lowball/types.ts";
 
-const PACK_VERSION = "1.4.0";
+const PACK_VERSION = "1.5.0";
 const TARGET_PUZZLES = 120;
 /** Hard floor: a shipped pack must offer at least this many days (REQ-046). */
 const MIN_PUZZLES = 120;
@@ -86,14 +90,28 @@ async function main(): Promise<void> {
   // exactly one position. Merged into the same group map; the "oneLetterFrom:"
   // key prefix keeps the two enumerations independent.
   for (const [key, list] of groupWordsBySingleLetter(words)) groups.set(key, list);
+  // 2026-12-20 family expansion: prefix+suffix pair categories and length-pinned
+  // palindromes join the same group map under their own key prefixes.
+  for (const [key, list] of groupWordsByAffixPair(words)) groups.set(key, list);
+  for (const [key, list] of groupWordsByPalindromeLength(words)) groups.set(key, list);
 
   // Only groups already in the admissible size band are worth ranking.
+  // Safety check is type-aware (2026-12-20): an affixPair's two sides are each
+  // tested (a compound "rape|ing" is not itself a blocked word, but "rape" is);
+  // palindromes pin a length, so there is no prompt text to screen.
+  const keySafe = (key: string): boolean => {
+    const sep = key.indexOf(":");
+    const type = key.slice(0, sep);
+    const value = key.slice(sep + 1);
+    if (type === "palindrome") return true;
+    if (type === "affixPair") {
+      const bar = value.indexOf("|");
+      return isSafeAffix(value.slice(0, bar)) && isSafeAffix(value.slice(bar + 1));
+    }
+    return isSafeAffix(value);
+  };
   const viable = [...groups.entries()].filter(
-    ([key, list]) =>
-      list.length >= MIN_ANSWERS &&
-      list.length <= MAX_ANSWERS &&
-      // REQ-003: an affix that is itself a blocked term must never become a prompt.
-      isSafeAffix(key.slice(key.indexOf(":") + 1)),
+    ([key, list]) => list.length >= MIN_ANSWERS && list.length <= MAX_ANSWERS && keySafe(key),
   );
   const needed = new Set<string>();
   for (const [, list] of viable) for (const w of list) needed.add(w);
@@ -118,7 +136,9 @@ async function main(): Promise<void> {
   const candidates: Candidate[] = [];
   const rejections = new Map<GateFailure, number>();
   for (const [key, list] of viable) {
-    const [type, value] = key.split(":") as ["prefix" | "suffix" | "contains" | "oneLetterFrom", string];
+    const sep = key.indexOf(":");
+    const type = key.slice(0, sep);
+    const value = key.slice(sep + 1);
     // Seed constraint (2026-12-19): the ladder seed IS the puzzle prompt, so it
     // must be a word a lay player recognises — the obscurity lives on the answer
     // side. Findable = SCOWL tier <= 50, the same bar answers must clear.
@@ -128,7 +148,17 @@ async function main(): Promise<void> {
       rank: ranks.get(w) ?? null,
       tier: tierOf.get(w) ?? 70,
     }));
-    const rule: CategoryRule = { kind: type, value };
+    // Rule construction is type-aware (2026-12-20): the two new families carry
+    // structured values instead of a single string.
+    let rule: CategoryRule;
+    if (type === "affixPair") {
+      const bar = value.indexOf("|");
+      rule = { kind: "affixPair", prefix: value.slice(0, bar), suffix: value.slice(bar + 1) };
+    } else if (type === "palindrome") {
+      rule = { kind: "palindrome", n: Number(value) };
+    } else {
+      rule = { kind: type as "prefix" | "suffix" | "contains" | "oneLetterFrom", value };
+    }
     const candidate: Candidate = { rule, words: scored };
     const failure = gateFailureReason(candidate);
     if (failure !== null) {
@@ -176,58 +206,71 @@ async function main(): Promise<void> {
 
   // Deterministic ordering. Sorting by a hash of the rule rather than
   // alphabetically spreads the selected categories across the alphabet and across
-  // all four rule families: a plain lexical sort would ship 120 categories all
+  // all rule families: a plain lexical sort would ship 120 categories all
   // beginning "ab..."/"ac...", which reads as broken variety even though each is
   // individually fair. Hash ordering is stable across runs, so unchanged rules
-  // keep their relative order (adding the ladder family does rebalance the
-  // rotation 40/40/40 → 30/30/30/30 — an accepted, versioned change, 1.4.0).
+  // keep their relative order.
   //
-  // The four families are rotated one-at-a-time (suffix → prefix → contains →
-  // oneLetterFrom, skipping exhausted families) while supply allows. Left
-  // unweighted the pack skews toward prefixes simply because more prefix groups
-  // fall in the size band, and prefix categories play worse: "words starting
-  // with abu" is a weaker prompt than "words ending in ugh".
+  // Per-family quotas replace the old pure rotation (2026-12-20): the daily
+  // session draws one puzzle per family, so the pack must offer every family in
+  // quantity — the old rotation's implicit skew (prefixes dominate on supply)
+  // would leave some families thin. Quotas: 22 each for the four legacy
+  // families (the flagship counts toward suffix), 26 affixPair, up to 6
+  // palindromes; `selectCandidatesWithQuotas` backfills round-robin from
+  // whatever supply remains so a family that ships under quota (palindromes
+  // often will) cannot starve the pack.
   //
   // Rules with a plain string value (prefix/suffix/contains/oneLetterFrom) hash
   // via the `lowball|<type>|<value>` pipe format, reproduced verbatim from the
   // pre-refactor generator so regenerating the pack selects the SAME historical
   // categories for unchanged rules rather than reshuffling the daily rotation as
-  // a side effect of a type change alone. `contains` and `oneLetterFrom` join the
-  // same format; their hashes are new because those categories did not exist
-  // before.
+  // a side effect of a type change alone. The 2026-12-20 kinds extend the pipe
+  // format: `affixPair|<prefix>|<suffix>` and `palindrome|<n>`.
   const isStringValued = (r: CategoryRule): r is { kind: "prefix" | "suffix" | "contains" | "oneLetterFrom"; value: string } =>
     r.kind === "prefix" || r.kind === "suffix" || r.kind === "contains" || r.kind === "oneLetterFrom";
-  const ruleHashInput = (r: CategoryRule): string =>
-    isStringValued(r) ? `${r.kind}|${r.value}` : JSON.stringify(r);
-  const ruleKey = (r: CategoryRule): string =>
-    isStringValued(r) ? `${r.kind}:${r.value}` : JSON.stringify(r);
+  const ruleHashInput = (r: CategoryRule): string => {
+    if (isStringValued(r)) return `${r.kind}|${r.value}`;
+    if (r.kind === "affixPair") return `affixPair|${r.prefix}|${r.suffix}`;
+    if (r.kind === "palindrome") return `palindrome|${r.n}`;
+    return JSON.stringify(r);
+  };
+  const ruleKey = (r: CategoryRule): string => {
+    if (isStringValued(r)) return `${r.kind}:${r.value}`;
+    if (r.kind === "affixPair") return `affixPair:${r.prefix}|${r.suffix}`;
+    if (r.kind === "palindrome") return `palindrome:${r.n}`;
+    return JSON.stringify(r);
+  };
   const byHash = (a: Candidate, b: Candidate): number => {
     const ha = fnv1a32(`lowball|${ruleHashInput(a.rule)}`);
     const hb = fnv1a32(`lowball|${ruleHashInput(b.rule)}`);
     return ha - hb || ruleKey(a.rule).localeCompare(ruleKey(b.rule));
   };
   const isFlagship = (c: Candidate): boolean => c.rule.kind === "suffix" && c.rule.value === "ugh";
-  const families: Candidate[][] = [
-    gated.filter((c) => c.rule.kind === "suffix" && !isFlagship(c)).sort(byHash),
-    gated.filter((c) => c.rule.kind === "prefix").sort(byHash),
-    gated.filter((c) => c.rule.kind === "contains").sort(byHash),
-    gated.filter((c) => c.rule.kind === "oneLetterFrom").sort(byHash),
-  ];
+  // Pools keyed by family id, in the order the quota pass should visit them.
+  const pools = new Map<string, Candidate[]>([
+    ["suffix", gated.filter((c) => c.rule.kind === "suffix" && !isFlagship(c)).sort(byHash)],
+    ["prefix", gated.filter((c) => c.rule.kind === "prefix").sort(byHash)],
+    ["contains", gated.filter((c) => c.rule.kind === "contains").sort(byHash)],
+    ["oneLetterFrom", gated.filter((c) => c.rule.kind === "oneLetterFrom").sort(byHash)],
+    ["affixPair", gated.filter((c) => c.rule.kind === "affixPair").sort(byHash)],
+    ["palindrome", gated.filter((c) => c.rule.kind === "palindrome").sort(byHash)],
+  ]);
+  const QUOTAS: Readonly<Record<string, number>> = Object.freeze({
+    suffix: 22,
+    prefix: 22,
+    contains: 22,
+    oneLetterFrom: 22,
+    affixPair: 26,
+    palindrome: 6,
+  });
 
   // The "ugh" category anchors the pack: it is the archetypal Lowball prompt, with
   // `ugh`-family words as findable zero-scorers against four 100-scoring traps.
   // (Under the ≥2-findable-zero gate it may itself be excluded; the pack then
-  // anchors on the next hash-selected suffix.)
+  // anchors on the next hash-selected suffix.) Preselected candidates count
+  // toward their family's quota.
   const flagship = gated.filter(isFlagship);
-  const selected: Candidate[] = [...flagship];
-  while (selected.length < TARGET_PUZZLES && families.some((f) => f.length > 0)) {
-    for (const family of families) {
-      const next = family.shift();
-      if (next === undefined) continue;
-      selected.push(next);
-      if (selected.length >= TARGET_PUZZLES) break;
-    }
-  }
+  const selected = selectCandidatesWithQuotas(pools, QUOTAS, TARGET_PUZZLES, flagship);
   const puzzles = buildPuzzles(selected.slice(0, TARGET_PUZZLES));
 
   // REQ-046: never ship a pack that cannot cover the minimum run of days.
@@ -276,12 +319,22 @@ async function main(): Promise<void> {
   );
 
 
+  // Families registry (2026-12-20): shipped families only, in registry order.
+  // A family with zero shipped puzzles (e.g. palindromes, thin on supply) is
+  // omitted — the daily trio draws from the registry, so a listed-but-empty
+  // family would only add dead weight to the bundle.
+  const shippedFamilies = new Set(puzzles.map((p) => p.family ?? p.rule.kind));
+  const familyRegistry = Object.entries(WORDS_FAMILY_LABELS)
+    .filter(([id]) => shippedFamilies.has(id))
+    .map(([id, label]) => ({ id, label }));
+
   const pack = {
     contentPackVersion: PACK_VERSION,
     datasetId: DICTIONARY_ID,
     puzzleCount: puzzles.length,
     dayBoundaryRule: "UTC",
     fairnessGateVersion: "1.2.0",
+    families: familyRegistry,
     puzzles,
   };
   const json = JSON.stringify(pack);
@@ -302,7 +355,10 @@ async function main(): Promise<void> {
   );
 
   const familyCounts = new Map<string, number>();
-  for (const p of puzzles) familyCounts.set(p.rule.kind, (familyCounts.get(p.rule.kind) ?? 0) + 1);
+  for (const p of puzzles) {
+    const fam = p.family ?? p.rule.kind;
+    familyCounts.set(fam, (familyCounts.get(fam) ?? 0) + 1);
+  }
   process.stdout.write(
     `  shipped families: ${[...familyCounts.entries()]
       .sort((a, b) => b[1] - a[1])

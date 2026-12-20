@@ -16,14 +16,32 @@ import {
   buildCountryPuzzles,
   assertCountryPuzzlesValid,
   countryGateFailureReason,
+  capCountryCandidatesByFamily,
+  countryFamilyOfRule,
+  COUNTRIES_FAMILY_LABELS,
   type CountryCandidate,
   type CountryGateFailure,
   type ScoredCountry,
 } from "../src/games/lowball/content-build.ts";
 
-const PACK_VERSION = "2.1.0";
+const PACK_VERSION = "2.2.0";
 const MIN_PUZZLES = 30;
 const MAX_PACK_BYTES = 100 * 1024;
+
+/**
+ * Per-family caps (2026-12-20): the pack has a hard 100 KiB ceiling and the new
+ * vowel/repeat families multiply the gate-passing supply, so each family ships a
+ * fixed slice of its hash-sorted pool. Strings are grandfathered near their
+ * current count (23 shipped at 2.1.0); the newer families get modest caps so the
+ * pack stays well under the ceiling with room for answer lists to grow. Overage
+ * is caught fail-closed by the byte check below — trim here if it trips.
+ */
+const FAMILY_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  strings: 25,
+  letters: 10,
+  lengths: 10,
+  vowels: 12,
+});
 
 async function loadGloveRanks(
   path: string,
@@ -101,12 +119,34 @@ async function main(): Promise<void> {
   };
   candidates.sort(byHash);
 
-  const puzzles = buildCountryPuzzles(candidates);
+  // Per-family caps (2026-12-20): slice each family's hash-sorted pool down to
+  // its allowance. Families missing from FAMILY_CAPS are dropped entirely — an
+  // explicit allowlist, so a newly enumerated kind cannot flood the pack before
+  // its cap is set. The byte ceiling below is the fail-closed backstop.
+  const capped = capCountryCandidatesByFamily(candidates, FAMILY_CAPS);
+  const familyCounts = new Map<string, number>();
+  for (const c of capped) {
+    const fam = countryFamilyOfRule(c.rule);
+    familyCounts.set(fam, (familyCounts.get(fam) ?? 0) + 1);
+  }
+  process.stdout.write(
+    `lowball-countries: after caps ${capped.length} categories (${[...familyCounts.entries()]
+      .map(([fam, n]) => `${fam}=${String(n)}`)
+      .join(", ")})\n`,
+  );
+
+  const puzzles = buildCountryPuzzles(capped);
 
   if (puzzles.length < MIN_PUZZLES) {
     throw new Error(`lowball-countries: only ${puzzles.length} categories passed, need at least ${MIN_PUZZLES}`);
   }
   assertCountryPuzzlesValid(puzzles);
+
+  // Families registry (2026-12-20): shipped families only, in registry order.
+  const shippedFamilies = new Set(puzzles.map((p) => p.family ?? countryFamilyOfRule(p.rule)));
+  const familyRegistry = Object.entries(COUNTRIES_FAMILY_LABELS)
+    .filter(([id]) => shippedFamilies.has(id))
+    .map(([id, label]) => ({ id, label }));
 
   const pack = {
     contentPackVersion: PACK_VERSION,
@@ -114,6 +154,7 @@ async function main(): Promise<void> {
     puzzleCount: puzzles.length,
     dayBoundaryRule: "UTC",
     fairnessGateVersion: "2.0.0",
+    families: familyRegistry,
     puzzles,
   };
   const json = JSON.stringify(pack);

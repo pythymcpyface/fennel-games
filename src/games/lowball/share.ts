@@ -33,16 +33,20 @@ export function canShare(state: AttemptState): boolean {
  * `gameTitle` defaults to "Lowball: Words" for the word variant; the countries
  * variant passes "Lowball: Countries" so a shared result never misrepresents
  * which mode was played (mirrors the on-screen header — REQ-hub-01).
+ * `roundLabel` (2026-12-20) marks which round of the daily trio a result came
+ * from (e.g. "R2/3"); omitted for practice and the legacy single-round daily.
  */
 export function buildShareText(
   state: AttemptState,
   parValue: number,
   gameTitle: string = "Lowball: Words",
+  roundLabel?: string,
 ): string {
   const player = state.players[state.activePlayerIndex];
   const total = totalFor(player);
   const outcome = state.verdict === "win" ? `${total}/${parValue} ✅` : `${total}/${parValue} ❌`;
   const marker = state.mode === "practice" ? " (Practice)" : "";
+  const round = roundLabel === undefined ? "" : ` ${roundLabel}`;
   const bars = player.sweeps.map((s) => scoreBar(s.panelScore)).join("\n");
   const padded =
     player.sweeps.length < SWEEPS_TOTAL
@@ -50,7 +54,7 @@ export function buildShareText(
           .filter((line) => line !== "")
           .join("\n")
       : bars;
-  return `${gameTitle}${marker} ${state.dayId} ${outcome}\n${padded}`;
+  return `${gameTitle}${marker}${round} ${state.dayId} ${outcome}\n${padded}`;
 }
 
 /**

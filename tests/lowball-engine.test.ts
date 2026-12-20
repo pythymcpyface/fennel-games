@@ -348,14 +348,14 @@ describe("selection — REQ-001..004, REQ-024, REQ-025", () => {
   });
 
   it("TEST-041: practice selection is deterministic for a given ordinal", () => {
-    const a = selectPracticePuzzleId("2026-09-10", 3, 120, "puz-0005");
-    const b = selectPracticePuzzleId("2026-09-10", 3, 120, "puz-0005");
+    const a = selectPracticePuzzleId("2026-09-10", 3, 120, ["puz-0005"]);
+    const b = selectPracticePuzzleId("2026-09-10", 3, 120, ["puz-0005"]);
     expect(a).toBe(b);
   });
 
   it("TEST-042: practice ordinals all map into the admitted set", () => {
     for (let ordinal = 1; ordinal <= 20; ordinal++) {
-      const id = selectPracticePuzzleId("2026-09-10", ordinal, 120, "puz-0005");
+      const id = selectPracticePuzzleId("2026-09-10", ordinal, 120, ["puz-0005"]);
       expect(id).not.toBeNull();
       const idx = Number((id ?? "").slice(4));
       expect(idx).toBeGreaterThanOrEqual(0);
@@ -366,13 +366,13 @@ describe("selection — REQ-001..004, REQ-024, REQ-025", () => {
   it("TEST-043: practice never returns today's daily category", () => {
     for (let ordinal = 1; ordinal <= 200; ordinal++) {
       const daily = selectDailyPuzzleId("2026-09-10", "1.0.0", "d", 30);
-      const id = selectPracticePuzzleId("2026-09-10", ordinal, 30, daily);
+      const id = selectPracticePuzzleId("2026-09-10", ordinal, 30, daily === null ? [] : [daily]);
       expect(id).not.toBe(daily);
     }
   });
 
   it("TEST-044: with a single admitted category practice returns the daily one", () => {
-    expect(selectPracticePuzzleId("2026-09-10", 1, 1, "puz-0000")).toBe("puz-0000");
+    expect(selectPracticePuzzleId("2026-09-10", 1, 1, ["puz-0000"])).toBe("puz-0000");
   });
 });
 

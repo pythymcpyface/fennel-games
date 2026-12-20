@@ -37,9 +37,9 @@ function makeServices(roomCode?: string): GameServices {
       puzzleCount: 1,
       puzzles: [{
         puzzleId: "puz-0000",
-        affixType: "suffix",
-        affixValue: "ugh",
+        rule: { kind: "suffix", value: "ugh" },
         categoryLabel: 'Words ending in "ugh"',
+        categoryDomain: "words",
         parValue: 21,
         answers: [{ word: "tough", panelScore: 81, isFindable: true }],
       }],

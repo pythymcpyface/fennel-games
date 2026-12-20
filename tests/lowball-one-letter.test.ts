@@ -113,17 +113,22 @@ const ladderOf = (p: Puzzle): string | null =>
 describe.skipIf(!packExists)("lowball-words.json — one-letter-change family", () => {
   const ladder = pack.puzzles.filter((p) => p.rule.kind === "oneLetterFrom");
 
-  it("ships the family at the 30-category rebalance (1.4.0)", () => {
-    expect(ladder).toHaveLength(30);
+  it("ships the full pack at 120 categories", () => {
     expect(pack.puzzles).toHaveLength(pack.puzzleCount);
+    expect(pack.puzzles).toHaveLength(120);
   });
 
-  it("ships all four families at 30 each", () => {
+  it("ships the 1.5.0 quota mix: six families, legacy four at quota or above", () => {
+    // 2026-12-20: the 4×30 allocation was replaced by per-family quotas
+    // (22 legacy / 26 affixPair / 6 palindrome) plus round-robin backfill, so
+    // exact counts shift with corpus supply — assert the structural floor.
     const counts = new Map<string, number>();
-    for (const p of pack.puzzles) counts.set(p.rule.kind, (counts.get(p.rule.kind) ?? 0) + 1);
+    for (const p of pack.puzzles) counts.set(p.family ?? p.rule.kind, (counts.get(p.family ?? p.rule.kind) ?? 0) + 1);
     for (const kind of ["suffix", "prefix", "contains", "oneLetterFrom"]) {
-      expect(counts.get(kind)).toBe(30);
+      expect(counts.get(kind) ?? 0).toBeGreaterThanOrEqual(22);
     }
+    expect(counts.get("affixPair") ?? 0).toBeGreaterThanOrEqual(20);
+    expect(counts.get("palindrome") ?? 0).toBeGreaterThanOrEqual(1);
   });
 
   it("every seed is a 4-letter word and never its own answer", () => {

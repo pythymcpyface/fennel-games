@@ -89,9 +89,14 @@ describe("cause A — category prompts stay clean (REQ-003)", () => {
   // TEST-008
   it("ships no category prompt containing a blocked term", () => {
     for (const p of pack.puzzles) {
-      const rule = p.rule as { kind: "prefix" | "suffix" | "contains"; value: string };
-      expect(isSafeAffix(rule.value)).toBe(true);
-      expect(isBlockedWord(rule.value)).toBe(false);
+      // Only affix-carrying kinds contribute prompt fragments; the 2026-12-20
+      // affixPair kind contributes TWO (prefix and suffix), the rest none.
+      const r = p.rule as { value?: string; prefix?: string; suffix?: string };
+      const affixes = [r.value, r.prefix, r.suffix].filter((v): v is string => v !== undefined);
+      for (const affix of affixes) {
+        expect(isSafeAffix(affix)).toBe(true);
+        expect(isBlockedWord(affix)).toBe(false);
+      }
     }
   });
 });

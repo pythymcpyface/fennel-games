@@ -210,6 +210,97 @@ export function groupWordsBySingleLetter(words: readonly string[]): Map<string, 
   return groups;
 }
 
+/**
+ * Group words into prefix+suffix PAIR candidate categories (2026-12-20), keyed
+ * `affixPair:<prefix>|<suffix>`. Pointless-style compound prompts: "words
+ * starting with 'pre' AND ending with 'ment'".
+ *
+ * Enumeration is systematic but size-pruned: only prefixes and suffixes that
+ * already clear MIN_ANSWERS as standalone groups (from `groupWordsByAffix`) can
+ * pair — an intersection with a side smaller than the band floor can never reach
+ * the band itself. Each word contributes at most len(PREFIX_LENGTHS) ×
+ * len(SUFFIX_LENGTHS) memberships, so the pass stays linear in corpus size.
+ * Membership is decided by the RUNTIME `matchesRule` predicate, like every other
+ * grouper here.
+ */
+export function groupWordsByAffixPair(words: readonly string[]): Map<string, string[]> {
+  const base = groupWordsByAffix(words);
+  const sizeOf = (key: string): number => base.get(key)?.length ?? 0;
+  const groups = new Map<string, string[]>();
+  for (const word of words) {
+    for (const pLen of PREFIX_LENGTHS) {
+      const prefix = word.slice(0, pLen);
+      if (prefix.length !== pLen || sizeOf(`prefix:${prefix}`) < MIN_ANSWERS) continue;
+      for (const sLen of SUFFIX_LENGTHS) {
+        const suffix = word.slice(-sLen);
+        if (suffix.length !== sLen || sizeOf(`suffix:${suffix}`) < MIN_ANSWERS) continue;
+        const rule = { kind: "affixPair" as const, prefix, suffix };
+        if (!matchesRule(word, rule)) continue;
+        const key = `affixPair:${prefix}|${suffix}`;
+        const list = groups.get(key);
+        if (list === undefined) groups.set(key, [word]);
+        else list.push(word);
+      }
+    }
+  }
+  return groups;
+}
+
+/**
+ * Lengths enumerated as palindrome categories (2026-12-20). Supply audit
+ * 2026-12-20: only lengths 4 and 5 land in the 10..36 band on this corpus
+ * (13 and 17 words); the rest are enumerated anyway and the band filter drops
+ * them, so widening the search is a one-line change here.
+ */
+export const PALINDROME_LENGTHS: readonly number[] = [3, 4, 5, 6, 7];
+
+/**
+ * Group words into palindrome categories keyed `palindrome:<n>`: every word of
+ * exactly `n` letters that reads the same backwards. Membership again delegates
+ * to the runtime predicate; the group key pins the length so each category's
+ * answer list is complete for one rule.
+ */
+export function groupWordsByPalindromeLength(words: readonly string[]): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const word of words) {
+    for (const n of PALINDROME_LENGTHS) {
+      if (word.length !== n) continue;
+      const rule = { kind: "palindrome" as const, n };
+      if (!matchesRule(word, rule)) continue;
+      const key = `palindrome:${n}`;
+      const list = groups.get(key);
+      if (list === undefined) groups.set(key, [word]);
+      else list.push(word);
+    }
+  }
+  return groups;
+}
+
+// --- Rule families (2026-12-20) ------------------------------------------------
+//
+// The daily session draws one puzzle per family, so every shipped puzzle carries
+// a family id and every pack ships a families registry. Words key families by
+// rule kind; countries group several kinds under one id (see
+// `countryFamilyOfRule`).
+
+/** Words pack: family id (= rule kind) → display label, in rotation order. */
+export const WORDS_FAMILY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  prefix: "Prefixes",
+  suffix: "Suffixes",
+  contains: "Contains",
+  oneLetterFrom: "One letter away",
+  affixPair: "Prefix + suffix",
+  palindrome: "Palindromes",
+});
+
+/** Countries pack: family id → display label, in rotation order. */
+export const COUNTRIES_FAMILY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  strings: "Strings",
+  letters: "Letters",
+  lengths: "Lengths",
+  vowels: "Vowels",
+});
+
 
 // --- Fairness gate thresholds (frozen per content-pack version, ADR-004) ------
 
@@ -440,6 +531,16 @@ export function gateFailureReason(candidate: Candidate): GateFailure | null {
   return null;
 }
 
+/**
+ * Words family of a rule: the rule kind IS the family for the words pack
+ * (prefix/suffix/contains/oneLetterFrom/affixPair/palindrome). Kept as a
+ * function so the countries-side family mapping has a symmetric shape and the
+ * build tool has one call site to trust.
+ */
+export function wordsFamilyOfRule(rule: CategoryRule): string {
+  return rule.kind;
+}
+
 /** Turn admitted candidates into puzzles, numbered in input order. */
 export function buildPuzzles(candidates: Candidate[]): Puzzle[] {
   const puzzles: Puzzle[] = [];
@@ -453,9 +554,66 @@ export function buildPuzzles(candidates: Candidate[]): Puzzle[] {
       answers,
       parValue: computePar(answers),
       categoryDomain: "words",
+      family: wordsFamilyOfRule(candidate.rule),
     });
   }
   return puzzles;
+}
+
+/**
+ * Select the pack's candidate mix under per-family quotas, then backfill (2026-12-20).
+ *
+ * `pools` maps family id → candidates already sorted in shipping order (hash
+ * order). `quotas` caps how many each family may contribute; `preselected`
+ * (e.g. the flagship category) counts toward its family's quota without being
+ * re-picked. Any shortfall against `target` is backfilled round-robin from
+ * whatever supply remains, so a family that ships less than its quota (palindromes
+ * often will) cannot starve the pack. Pure — unit-tested without GloVe.
+ */
+export function selectCandidatesWithQuotas(
+  pools: ReadonlyMap<string, readonly Candidate[]>,
+  quotas: Readonly<Record<string, number>>,
+  target: number,
+  preselected: readonly Candidate[] = [],
+): Candidate[] {
+  const selected: Candidate[] = [...preselected];
+  const taken = new Set<Candidate>(preselected);
+  const familyOf = (c: Candidate): string => wordsFamilyOfRule(c.rule);
+
+  const countIn = (family: string): number =>
+    selected.filter((c) => familyOf(c) === family).length;
+
+  // Quota pass, in pool-insertion order (the caller's rotation order).
+  for (const [family, pool] of pools) {
+    const quota = quotas[family];
+    if (quota === undefined) continue;
+    let takenFromFamily = countIn(family);
+    for (const c of pool) {
+      if (selected.length >= target || takenFromFamily >= quota) break;
+      if (taken.has(c)) continue;
+      selected.push(c);
+      taken.add(c);
+      takenFromFamily += 1;
+    }
+  }
+
+  // Backfill pass: round-robin over remaining supply until the target is met.
+  const cursors = new Map<string, number>();
+  const names = [...pools.keys()];
+  while (selected.length < target && names.some((f) => (cursors.get(f) ?? 0) < (pools.get(f)?.length ?? 0))) {
+    for (const family of names) {
+      const pool = pools.get(family) ?? [];
+      let cursor = cursors.get(family) ?? 0;
+      while (cursor < pool.length && taken.has(pool[cursor]!)) cursor += 1;
+      cursors.set(family, cursor);
+      if (cursor >= pool.length) continue;
+      selected.push(pool[cursor]!);
+      taken.add(pool[cursor]!);
+      cursors.set(family, cursor + 1);
+      if (selected.length >= target) break;
+    }
+  }
+  return selected;
 }
 
 /**
@@ -464,6 +622,9 @@ export function buildPuzzles(candidates: Candidate[]): Puzzle[] {
  */
 export function assertPuzzlesValid(puzzles: Puzzle[]): void {
   for (const p of puzzles) {
+    if (p.family === undefined || p.family === "") {
+      throw new Error(`${p.puzzleId}: missing family id — the daily trio draws per family`);
+    }
     if (p.parValue <= 0) {
       throw new Error(`${p.puzzleId}: par must exceed 0, got ${p.parValue}`);
     }
@@ -769,6 +930,17 @@ export function enumerateCountryRules(countries: readonly ScoredCountry[]): Cate
   );
   for (const n of [3, 4, 5, 6]) rules.push({ kind: "vowelCountGte", n });
   for (const n of [2, 3]) rules.push({ kind: "vowelCountLte", n });
+  // 2026-12-20 family expansion: vowel-shape and letter-repeat primitives.
+  // Supply audit 2026-12-20: vowelCountEq lands in the 12..45 band only at
+  // n=2 (43 names); the other counts are enumerated anyway and the band filter
+  // drops them. doubleVowel and noRepeats are usually composed with a length
+  // constraint — the audited in-band shapes are marked below.
+  for (const n of [1, 2, 3, 4, 5]) rules.push({ kind: "vowelCountEq", n });
+  rules.push({ kind: "startsEndsVowel" });
+  rules.push({ kind: "doubleVowel" });
+  rules.push({ kind: "noRepeats" });
+  rules.push({ kind: "all", rules: [{ kind: "doubleVowel" }, { kind: "lengthLte", n: 7 }] });
+  rules.push({ kind: "all", rules: [{ kind: "noRepeats" }, { kind: "lengthGte", n: 6 }] });
 
   const seenPrefix = new Set<string>();
   const seenSuffix = new Set<string>();
@@ -795,6 +967,72 @@ export function enumerateCountryRules(countries: readonly ScoredCountry[]): Cate
     }
   }
   return rules;
+}
+
+/**
+ * Countries family of a rule (2026-12-20): the pack groups several rule kinds
+ * under four ids so the daily trio can draw visually distinct rounds.
+ *
+ * Composed (`all`) rules take the family of their first NON-LENGTH member —
+ * "no repeated letters and 6+ letters" is a Letters round, not a Lengths round;
+ * a rule that is only length constraints is Lengths.
+ */
+export function countryFamilyOfRule(rule: CategoryRule): string {
+  const primitive =
+    rule.kind === "all"
+      ? (rule.rules.find(
+          (r) => r.kind !== "lengthEq" && r.kind !== "lengthGte" && r.kind !== "lengthLte",
+        ) ?? rule.rules[0])
+      : rule;
+  switch (primitive?.kind) {
+    case "prefix":
+    case "suffix":
+    case "contains":
+      return "strings";
+    case "startsLetter":
+    case "endsLetter":
+    case "containsLetter":
+    case "lacksLetter":
+    case "letterAtLeast":
+    case "sameFirstLast":
+    case "tripleConsonant":
+    case "noRepeats":
+      return "letters";
+    case "lengthEq":
+    case "lengthGte":
+    case "lengthLte":
+      return "lengths";
+    default:
+      // startsVowel, startsConsonant, vowelCount*, startsEndsVowel, doubleVowel
+      return "vowels";
+  }
+}
+
+/**
+ * Cap gate-passed country candidates per family (2026-12-20). The countries pack
+ * has a hard byte ceiling, so unlike the words build (quota + backfill) this
+ * ships a FIXED slice of each family in the caller's already-hash-sorted order.
+ * Families missing from `caps` are dropped entirely — an explicit allowlist, so
+ * a newly enumerated kind cannot silently flood the pack before its cap is set.
+ */
+export function capCountryCandidatesByFamily(
+  candidates: readonly CountryCandidate[],
+  caps: Readonly<Record<string, number>>,
+): CountryCandidate[] {
+  const perFamily = new Map<string, CountryCandidate[]>();
+  for (const c of candidates) {
+    const family = countryFamilyOfRule(c.rule);
+    const list = perFamily.get(family);
+    if (list === undefined) perFamily.set(family, [c]);
+    else list.push(c);
+  }
+  const capped: CountryCandidate[] = [];
+  for (const family of Object.keys(caps)) {
+    const limit = caps[family];
+    if (limit === undefined) continue;
+    capped.push(...(perFamily.get(family) ?? []).slice(0, limit));
+  }
+  return capped;
 }
 
 /**
@@ -892,6 +1130,7 @@ export function buildCountryPuzzles(
       answers,
       parValue: computeCountryPar(answers),
       categoryDomain: "countries",
+      family: countryFamilyOfRule(candidate.rule),
     });
   }
   return puzzles;
@@ -904,6 +1143,9 @@ export function assertCountryPuzzlesValid(puzzles: Puzzle[]): void {
       throw new Error(
         `${p.puzzleId}: expected categoryDomain "countries", got "${p.categoryDomain}"`,
       );
+    }
+    if (p.family === undefined || p.family === "") {
+      throw new Error(`${p.puzzleId}: missing family id — the daily trio draws per family`);
     }
     if (p.parValue <= 0)
       throw new Error(`${p.puzzleId}: par must exceed 0, got ${p.parValue}`);

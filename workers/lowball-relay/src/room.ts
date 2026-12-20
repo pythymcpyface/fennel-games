@@ -56,6 +56,12 @@ interface ContentPack {
   contentPackVersion: string;
   datasetId: string;
   puzzleCount: number;
+  /**
+   * Rule-family registry (2026-12-20). The relay stays single-puzzle this
+   * milestone — rooms keep using the legacy `selectDailyPuzzleId` — so the
+   * mirror only needs the fields present to keep the cast honest.
+   */
+  families?: { id: string; label: string }[];
   puzzles: Puzzle[];
 }
 

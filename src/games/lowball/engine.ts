@@ -187,10 +187,16 @@ export function advanceTick(state: AttemptState): AttemptState {
 
 // --- Daily and practice selection -------------------------------------------
 
+/** Rounds in one daily session (2026-12-20 family expansion). */
+export const DAILY_ROUNDS_TOTAL = 3;
+
 /**
  * Today's category (REQ-001, REQ-004). Delegates to the hub's existing FNV-1a
  * selection so all 51 games share one determinism guarantee. Returns null rather
  * than throwing when a pack declares no categories (REQ-004 / TEST-007).
+ *
+ * Still used by the multiplayer relay (rooms stay single-puzzle this milestone)
+ * and as the fallback inside `selectDailyRoundIds` for packs too small for a trio.
  */
 export function selectDailyPuzzleId(
   dayId: string,
@@ -202,31 +208,80 @@ export function selectDailyPuzzleId(
   return derivePuzzleId(dayId, packVersion, datasetId, puzzleCount);
 }
 
+/** The slice of pack data the trio selection needs — no pack import in the engine. */
+export interface DailyRoundEntry {
+  puzzleId: string;
+  /** Family id; pre-family packs fall back to the rule kind at the call site. */
+  family: string;
+}
+
+/**
+ * Today's THREE categories, one per distinct rule family (2026-12-20).
+ *
+ * Deterministic: each round hashes `dayId|packVersion|datasetId|round|<i>` and
+ * picks from the pool of puzzles whose family is not yet used, over a
+ * puzzleId-sorted pool — so every client computes the identical trio with no
+ * server involvement. Families that ship zero puzzles that day are simply absent
+ * from `entries` and therefore excluded.
+ *
+ * Fallback (packs with fewer than three puzzles, or fewer than three distinct
+ * families): a single legacy selection, so the daily degrades to the pre-trio
+ * behaviour instead of repeating a family.
+ */
+export function selectDailyRoundIds(
+  dayId: string,
+  packVersion: string,
+  datasetId: string,
+  entries: readonly DailyRoundEntry[],
+): string[] {
+  const byId = [...entries].sort((a, b) => a.puzzleId.localeCompare(b.puzzleId));
+  const distinctFamilies = new Set(byId.map((e) => e.family));
+  if (byId.length < DAILY_ROUNDS_TOTAL || distinctFamilies.size < DAILY_ROUNDS_TOTAL) {
+    const legacy = selectDailyPuzzleId(dayId, packVersion, datasetId, byId.length);
+    return legacy === null ? [] : [legacy];
+  }
+  const ids: string[] = [];
+  const usedFamilies = new Set<string>();
+  for (let round = 0; round < DAILY_ROUNDS_TOTAL; round += 1) {
+    const pool = byId.filter((e) => !usedFamilies.has(e.family));
+    const h = fnv1a32(`${dayId}|${packVersion}|${datasetId}|round|${round}`);
+    const pick = pool[h % pool.length]!;
+    usedFamilies.add(pick.family);
+    ids.push(pick.puzzleId);
+  }
+  return ids;
+}
+
 /**
  * A practice category (REQ-024, REQ-025). Seeded on the day plus the attempt
  * ordinal so it is reproducible without a random source, and stepped forward when
- * it collides with today's daily category so practice never duplicates the daily
+ * it collides with today's daily categories so practice never duplicates a daily
  * round — unless the pack holds only one category, where collision is unavoidable.
+ *
+ * 2026-12-20: takes the WHOLE daily trio (or the legacy single id) so practice
+ * avoids every round of the day, not just round one.
  */
 export function selectPracticePuzzleId(
   dayId: string,
   ordinal: number,
   puzzleCount: number,
-  dailyPuzzleId: string | null,
+  dailyPuzzleIds: readonly string[],
 ): string | null {
   if (!Number.isInteger(puzzleCount) || puzzleCount <= 0) return null;
+  const avoid = new Set(dailyPuzzleIds);
   const index = fnv1a32(`${dayId}|practice|${ordinal}`) % puzzleCount;
   const id = (i: number): string => `puz-${i.toString().padStart(4, "0")}`;
   if (puzzleCount === 1) return id(index);
-  // Step forward until we land on a non-daily puzzle. A single step is not
-  // enough: the stepped index can itself BE the daily when the pack has 3+
-  // puzzles, which would silently re-run the daily round as "practice".
+  // Step forward until we land on a puzzle outside the daily trio. A single step
+  // is not enough: the stepped index can itself BE a daily round when the pack
+  // has 3+ puzzles, which would silently re-run a daily round as "practice".
   let candidate = index;
   for (let step = 0; step < puzzleCount; step += 1) {
-    if (id(candidate) !== dailyPuzzleId) return id(candidate);
+    if (!avoid.has(id(candidate))) return id(candidate);
     candidate = (candidate + 1) % puzzleCount;
   }
-  // Unreachable for puzzleCount >= 2; the loop always finds a non-daily index.
+  // Unreachable while the trio is smaller than the pack; the loop always finds
+  // an index outside `avoid` first.
   return id(index);
 }
 

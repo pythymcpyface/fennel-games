@@ -2,7 +2,7 @@ import type { GamePlugin, GameServices, GameInstance, DailyResult } from "../../
 import { canonicalizeDayId } from "../../kit/selection.ts";
 import { loadStats, saveStats, recordPlayed, recordWon, type Stats } from "../../kit/stats.ts";
 import { saveAttempt, loadAttempt } from "../../kit/persistence.ts";
-import type { AttemptState, CategoryRule, InvalidReason, Puzzle, RoundMode } from "./types.ts";
+import type { AttemptState, CategoryRule, FamilyEntry, InvalidReason, Puzzle, RoundMode } from "./types.ts";
 import { MAX_PANEL_SCORE, PANEL_DISCLOSURE, PANEL_DISCLOSURE_COUNTRIES, SWEEPS_TOTAL } from "./types.ts";
 import {
   initAttempt,
@@ -12,7 +12,7 @@ import {
   advanceTick,
   isBarLit,
   repairState,
-  selectDailyPuzzleId,
+  selectDailyRoundIds,
   selectPracticePuzzleId,
 } from "./engine.ts";
 import { buildShareText, isSpoilerSafe, canShare, buildMpShareText, isMpShareSpoilerSafe } from "./share.ts";
@@ -38,6 +38,12 @@ interface ContentPack {
   contentPackVersion: string;
   datasetId: string;
   puzzleCount: number;
+  /**
+   * Rule-family registry (2026-12-20): id → display label for the daily round
+   * badge. Optional so pre-family packs stay loadable; the UI falls back to the
+   * rule kind when a family is absent.
+   */
+  families?: FamilyEntry[];
   puzzles: Puzzle[];
 }
 
@@ -133,7 +139,14 @@ class Lowball implements GameInstance {
   private state!: AttemptState;
   private stats!: Stats;
   private dayId!: string;
-  private dailyPuzzleId: string | null = null;
+  /**
+   * Today's daily puzzle ids — a trio (one per rule family) since 2026-12-20, or
+   * a single legacy id for packs too small for a trio. Sequential play: the
+   * player works through the list in order.
+   */
+  private dailyIds: string[] = [];
+  /** Which round of the daily trio is on screen (0-based; always < dailyIds.length). */
+  private dailyRoundIndex = 0;
   private practiceOrdinal = 0;
   private mode: RoundMode = "daily";
   private live!: HTMLElement;
@@ -176,17 +189,24 @@ class Lowball implements GameInstance {
 
   // --- storage keys: two distinct namespaces, never parametrised (ADR-003) ----
 
-  private dailyKey(): string {
-    return this.svc.keyFor(`daily:${this.dayId}`);
+  /**
+   * Per-round daily keys (2026-12-20): `daily:<dayId>:<round>`. The pre-trio
+   * single key `daily:<dayId>` is orphaned — init() removes it rather than
+   * migrating, so a player mid-way through the old format simply starts the
+   * trio fresh for that day (accepted in the 3-round plan; the old save holds
+   * at most one round of a three-round day anyway).
+   */
+  private dailyKeyFor(round: number): string {
+    return this.svc.keyFor(`daily:${this.dayId}:${round}`);
   }
 
   private practiceKey(): string {
     return this.svc.keyFor("practice");
   }
 
-  /** Persist the daily round. The only path permitted to touch shared stats. */
+  /** Persist the current daily round. The only path permitted to touch shared stats. */
   private saveDailyState(): void {
-    saveAttempt(this.svc.storage, this.dailyKey(), this.state);
+    saveAttempt(this.svc.storage, this.dailyKeyFor(this.dailyRoundIndex), this.state);
     this.svc.onResult(this.currentResult());
   }
 
@@ -211,12 +231,17 @@ class Lowball implements GameInstance {
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    this.dailyPuzzleId = selectDailyPuzzleId(
-      this.dayId,
-      this.pack.contentPackVersion,
-      this.pack.datasetId,
-      this.pack.puzzleCount,
-    );
+    this.dailyIds = selectDailyRoundIds(this.dayId, this.pack.contentPackVersion, this.pack.datasetId, [
+      ...this.pack.puzzles.map((p) => ({
+        puzzleId: p.puzzleId,
+        // Pre-family packs fall back to the rule kind, matching the build side.
+        family: p.family ?? p.rule.kind,
+      })),
+    ]);
+    this.dailyRoundIndex = 0;
+    // Orphan the pre-trio single-round save (see dailyKeyFor). Removal of a
+    // missing key is a no-op for every StoragePort implementation.
+    this.svc.storage.remove(this.svc.keyFor(`daily:${this.dayId}`));
 
     // REQ-036: if a room code was passed via the invite link, start in multiplayer
     // lobby mode (join flow). Otherwise fall through to single-player daily.
@@ -232,21 +257,47 @@ class Lowball implements GameInstance {
   }
 
   /**
-   * Load or begin today's daily round. A saved round from an earlier UTC day is
-   * discarded rather than resumed (REQ-003); corrupt state repairs to null and also
-   * starts fresh (REQ-028).
+   * The round the daily view should open on: the first round with no saved
+   * state or a still-pending one. When every round is terminal (day complete),
+   * opens on the LAST round so its reveal — plus the day summary — stays on
+   * screen. Rounds are strictly sequential (no skip button), so "first open"
+   * and "resume where you left off" are the same scan.
+   */
+  private firstOpenRound(): number {
+    for (let i = 0; i < this.dailyIds.length; i += 1) {
+      const saved = this.loadDailyRound(i);
+      if (saved === null || saved.verdict === "pending") return i;
+    }
+    return Math.max(0, this.dailyIds.length - 1);
+  }
+
+  /** The saved (or live) state of one daily round, or null when absent/stale. */
+  private loadDailyRound(round: number): AttemptState | null {
+    const saved = loadAttempt<AttemptState>(this.svc.storage, this.dailyKeyFor(round), repairState);
+    if (saved === null || saved.dayId !== this.dayId || saved.puzzleId !== this.dailyIds[round]) return null;
+    return saved;
+  }
+
+  /**
+   * Load or resume today's daily session (2026-12-20: a trio of rounds, one per
+   * rule family). A saved round from an earlier UTC day is discarded rather than
+   * resumed (REQ-003); corrupt state repairs to null and also starts fresh
+   * (REQ-028). Per-round saves mean an unfinished earlier round is never
+   * overwritten by playing a later one.
    */
   private startDaily(): void {
     this.stopTicking();
     this.mode = "daily";
-    this.puzzle = this.puzzleById(this.dailyPuzzleId);
-    const saved = loadAttempt<AttemptState>(this.svc.storage, this.dailyKey(), repairState);
+    this.dailyRoundIndex = this.firstOpenRound();
+    this.puzzle = this.puzzleById(this.dailyIds[this.dailyRoundIndex] ?? null);
+    const saved = this.loadDailyRound(this.dailyRoundIndex);
     this.state =
-      saved !== null && saved.dayId === this.dayId && saved.puzzleId === this.puzzle.puzzleId
+      saved !== null && saved.puzzleId === this.puzzle.puzzleId
         ? saved
         : initAttempt(this.puzzle, this.dayId, "daily");
     // REQ-030: a terminal verdict that never reached the stats record is reconciled
-    // once here. recordPlayed/recordWon are idempotent per day, so this is safe.
+    // once here. recordPlayed/recordWon are idempotent per day, so calling this
+    // once per terminal round is safe — and gives the ≥1-win-of-3 day semantics.
     if (this.state.verdict !== "pending") this.recordDailyOutcome();
   }
 
@@ -259,7 +310,7 @@ class Lowball implements GameInstance {
       this.dayId,
       this.practiceOrdinal,
       this.pack.puzzleCount,
-      this.dailyPuzzleId,
+      this.dailyIds,
     );
     this.puzzle = this.puzzleById(id);
     this.state = initAttempt(this.puzzle, this.dayId, "practice");
@@ -281,13 +332,21 @@ class Lowball implements GameInstance {
       return { gameId: this.gameId, dayId: this.dayId, played: false, solved: false };
     }
     // Practice never contributes to the hub dashboard.
-    const isDaily = this.mode === "daily";
-    return {
-      gameId: this.gameId,
-      dayId: this.dayId,
-      played: isDaily && this.state.sweepIndex > 0,
-      solved: isDaily && this.state.verdict === "win",
-    };
+    if (this.mode !== "daily") {
+      return { gameId: this.gameId, dayId: this.dayId, played: false, solved: false };
+    }
+    // Trio semantics (2026-12-20): the day counts as played once ANY round has
+    // started and as solved once ANY round is won. The live round reports from
+    // memory; finished rounds from their per-round saves.
+    let played = false;
+    let solved = false;
+    for (let i = 0; i < this.dailyIds.length; i += 1) {
+      const st = i === this.dailyRoundIndex ? this.state : this.loadDailyRound(i);
+      if (st === null) continue;
+      if (st.sweepIndex > 0) played = true;
+      if (st.verdict === "win") solved = true;
+    }
+    return { gameId: this.gameId, dayId: this.dayId, played, solved };
   }
 
   // --- tension counter: the view decides WHEN, the engine decides WHAT ---------
@@ -373,10 +432,19 @@ class Lowball implements GameInstance {
     const player = s.players[s.activePlayerIndex];
     const terminal = s.verdict !== "pending";
 
+    // Round + family badges (2026-12-20): daily mode only. The round marker is
+    // hidden for the legacy single-round daily (dailyIds.length === 1); the
+    // family badge falls back to nothing when the pack ships no registry.
+    const roundBadge =
+      this.mode === "daily" && this.dailyIds.length > 1
+        ? ` · round ${this.dailyRoundIndex + 1}/${this.dailyIds.length}`
+        : "";
+    const familyBadge = this.mode === "daily" ? this.familyBadge() : "";
+
     this.root.append(
       el("p", {
         class: "sub",
-        text: `${this.dayId} · UTC · par ${this.puzzle.parValue}${this.mode === "practice" ? " · practice" : ""}`,
+        text: `${this.dayId} · UTC${roundBadge}${familyBadge} · par ${this.puzzle.parValue}${this.mode === "practice" ? " · practice" : ""}`,
       }),
     );
 
@@ -457,7 +525,11 @@ class Lowball implements GameInstance {
       );
     }
 
-    if (terminal) this.root.append(this.buildReveal());
+    if (terminal) {
+      this.root.append(this.buildReveal());
+      const summary = this.buildDaySummary();
+      if (summary !== null) this.root.append(summary);
+    }
 
     // --- controls --------------------------------------------------------------
     const controls = el("div", { class: "controls" });
@@ -466,6 +538,26 @@ class Lowball implements GameInstance {
       shareBtn.type = "button";
       shareBtn.addEventListener("click", () => void this.doShare());
       controls.append(shareBtn);
+    }
+    // Trio progression (2026-12-20): once the current round is terminal, offer
+    // the next one. startDaily() resumes at the first unfinished round, so the
+    // button needs no index arithmetic — and it disappears on the last round
+    // (where the day summary takes over) and for the legacy single-round daily.
+    if (this.mode === "daily" && terminal && this.firstOpenRound() > this.dailyRoundIndex) {
+      const nextBtn = el("button", {
+        text: "Next round",
+        class: "btn",
+      }) as HTMLButtonElement;
+      nextBtn.type = "button";
+      nextBtn.addEventListener("click", () => {
+        this.errorMsg = "";
+        this.startDaily();
+        this.render();
+        this.announce(
+          `Round ${this.dailyRoundIndex + 1} of ${this.dailyIds.length}. ${this.puzzle.categoryLabel}.`,
+        );
+      });
+      controls.append(nextBtn);
     }
     // REQ-009: Multiplayer entry point from single-player mode
     const mpBtn = el("button", { text: "Multiplayer", class: "btn btn-secondary" }) as HTMLButtonElement;
@@ -589,8 +681,60 @@ class Lowball implements GameInstance {
     document.getElementById("lb-answer")?.focus();
   }
 
+  /**
+   * Family label for the daily round badge (2026-12-20). Packs without a
+   * families registry render no badge — the label is decoration, never load-bearing.
+   */
+  private familyBadge(): string {
+    const fam = this.puzzle.family ?? this.puzzle.rule.kind;
+    const label = this.pack.families?.find((f) => f.id === fam)?.label;
+    return label === undefined ? "" : ` · ${label}`;
+  }
+
+  /**
+   * End-of-day summary (2026-12-20): appended below the reveal once EVERY daily
+   * round is terminal. Mirrors the stats semantics — one win of three wins the
+   * day — and names each round's category with its verdict. Returns null for
+   * practice, the legacy single-round daily, or an incomplete day.
+   */
+  private buildDaySummary(): HTMLElement | null {
+    if (this.mode !== "daily" || this.dailyIds.length <= 1) return null;
+    const results: (AttemptState | null)[] = this.dailyIds.map((_, i) =>
+      i === this.dailyRoundIndex ? this.state : this.loadDailyRound(i),
+    );
+    if (!results.every((st) => st !== null && st.verdict !== "pending")) return null;
+    const wins = results.filter((st) => st !== null && st.verdict === "win").length;
+    const wrap = el("div");
+    wrap.append(
+      el("h3", {
+        class: "lb-reveal-h",
+        text: `Day complete — ${wins} of ${results.length} rounds won`,
+      }),
+    );
+    const list = el("ul", { class: "lb-sweeps" });
+    list.setAttribute("aria-label", "Today's rounds");
+    results.forEach((st, i) => {
+      const p = this.puzzleById(this.dailyIds[i] ?? null);
+      const li = el("li", { class: "lb-sweep" });
+      li.append(
+        el("span", { class: "lb-sweep-n", text: `${i + 1}.` }),
+        el("span", { class: "lb-sweep-word", text: p.categoryLabel }),
+        el("span", { class: "lb-sweep-score", text: st?.verdict === "win" ? "won" : "lost" }),
+      );
+      list.append(li);
+    });
+    wrap.append(list);
+    return wrap;
+  }
+
   private async doShare(): Promise<void> {
-    const text = buildShareText(this.state, this.puzzle.parValue, this.gameTitle);
+    // Trio rounds carry a round marker so a shared result says WHICH round it is
+    // (2026-12-20); practice and the legacy single-round daily share as before.
+    const roundLabel =
+      this.mode === "daily" && this.dailyIds.length > 1
+        ? `R${this.dailyRoundIndex + 1}/${this.dailyIds.length}`
+        : undefined;
+    const text = buildShareText(this.state, this.puzzle.parValue, this.gameTitle, roundLabel);
     if (!isSpoilerSafe(text, this.puzzle)) {
       this.announce("Sharing blocked.");
       return;

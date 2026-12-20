@@ -66,15 +66,28 @@ export const FINDABLE_MAX_TIER = 50;
  *
  * `oneLetterFrom` (2026-12-19) names a seed word; answers differ from it at
  * exactly one position (same length), so the seed itself is never an answer.
+ *
+ * 2026-12-20 family expansion (Pointless-inspired):
+ * - `affixPair` (words): starts with `prefix` AND ends with `suffix`, one rule.
+ * - `palindrome` (words): reads the same backwards, pinned to a length so the
+ *   answer list stays complete for one predicate.
+ * - `vowelCountEq`, `startsEndsVowel`, `doubleVowel`, `noRepeats` (countries):
+ *   vowel-shape and letter-repeat primitives; the last two are usually composed
+ *   with a length constraint via `all` because their standalone supply is thin.
  */
 export type CategoryRule =
   | { kind: "prefix" | "suffix" | "contains"; value: string }
   | { kind: "oneLetterFrom"; value: string }
+  | { kind: "affixPair"; prefix: string; suffix: string }
+  | { kind: "palindrome"; n: number }
   | { kind: "startsLetter" | "endsLetter" | "containsLetter" | "lacksLetter"; letter: string }
   | { kind: "letterAtLeast"; letter: string; n: number }
   | { kind: "lengthEq" | "lengthGte" | "lengthLte"; n: number }
-  | { kind: "vowelCountGte" | "vowelCountLte"; n: number }
-  | { kind: "startsVowel" | "startsConsonant" | "sameFirstLast" | "tripleConsonant" }
+  | { kind: "vowelCountGte" | "vowelCountLte" | "vowelCountEq"; n: number }
+  | {
+      kind: "startsVowel" | "startsConsonant" | "sameFirstLast" | "tripleConsonant"
+      | "startsEndsVowel" | "doubleVowel" | "noRepeats";
+    }
   | { kind: "all"; rules: CategoryRule[] };
 
 const VOWELS = new Set(["a", "e", "i", "o", "u"]);
@@ -110,6 +123,22 @@ function matchesSingleRule(word: string, rule: Exclude<CategoryRule, { kind: "al
       for (let i = 0; i < word.length; i++) if (word[i] !== rule.value[i]) diffs++;
       return diffs === 1;
     }
+    case "affixPair": {
+      // Both affixes must fit without overlapping the whole word: the bare
+      // prefix+suffix concatenation is admissible (it is not "the affix alone").
+      return (
+        word.length >= rule.prefix.length + rule.suffix.length &&
+        word.startsWith(rule.prefix) &&
+        word.endsWith(rule.suffix)
+      );
+    }
+    case "palindrome": {
+      if (word.length !== rule.n) return false;
+      for (let i = 0; i < Math.floor(word.length / 2); i++) {
+        if (word[i] !== word[word.length - 1 - i]) return false;
+      }
+      return true;
+    }
     case "startsLetter":
       return word.startsWith(rule.letter);
     case "endsLetter":
@@ -133,6 +162,8 @@ function matchesSingleRule(word: string, rule: Exclude<CategoryRule, { kind: "al
       return vowelCount(word) >= rule.n;
     case "vowelCountLte":
       return vowelCount(word) <= rule.n;
+    case "vowelCountEq":
+      return vowelCount(word) === rule.n;
     case "startsVowel":
       return VOWELS.has(word[0] ?? "");
     case "startsConsonant":
@@ -141,6 +172,20 @@ function matchesSingleRule(word: string, rule: Exclude<CategoryRule, { kind: "al
       return word.length > 0 && word[0] === word[word.length - 1];
     case "tripleConsonant":
       return /[^aeiou]{3}/.test(word);
+    case "startsEndsVowel":
+      return VOWELS.has(word[0] ?? "") && VOWELS.has(word[word.length - 1] ?? "");
+    case "doubleVowel":
+      // Two vowels in a row — the classic "moon"/"book"/"said" shape. Adjacent,
+      // any pair (aa, ee, ea, io...), not restricted to identical vowels.
+      return /[aeiou]{2}/.test(word);
+    case "noRepeats": {
+      const seen = new Set<string>();
+      for (const ch of word) {
+        if (seen.has(ch)) return false;
+        seen.add(ch);
+      }
+      return word.length > 0;
+    }
   }
 }
 
@@ -164,6 +209,10 @@ function singleRuleFragment(rule: Exclude<CategoryRule, { kind: "all" }>): strin
       return `containing "${rule.value}"`;
     case "oneLetterFrom":
       return `one letter from "${rule.value}"`;
+    case "affixPair":
+      return `starting with "${rule.prefix}" and ending with "${rule.suffix}"`;
+    case "palindrome":
+      return `of exactly ${rule.n} letters, reading the same backwards`;
     case "startsLetter":
       return `starting with "${rule.letter}"`;
     case "endsLetter":
@@ -184,6 +233,8 @@ function singleRuleFragment(rule: Exclude<CategoryRule, { kind: "all" }>): strin
       return `with ${rule.n} or more vowels`;
     case "vowelCountLte":
       return `with ${rule.n} vowels or fewer`;
+    case "vowelCountEq":
+      return `with exactly ${rule.n} vowels`;
     case "startsVowel":
       return "starting with a vowel";
     case "startsConsonant":
@@ -192,6 +243,12 @@ function singleRuleFragment(rule: Exclude<CategoryRule, { kind: "all" }>): strin
       return "starting and ending with the same letter";
     case "tripleConsonant":
       return "with three consonants in a row";
+    case "startsEndsVowel":
+      return "starting and ending with a vowel";
+    case "doubleVowel":
+      return "with two vowels in a row";
+    case "noRepeats":
+      return "with no repeated letters";
   }
 }
 
@@ -252,6 +309,20 @@ export interface Puzzle {
    * differ.
    */
   categoryDomain: CategoryDomain;
+  /**
+   * Rule-family id this puzzle belongs to (2026-12-20). The daily trio draws one
+   * puzzle per family, so families must be data, not derived at runtime: words
+   * key families by rule kind, countries group several kinds under one id
+   * (strings/letters/lengths/vowels). Optional so pre-family packs (and the
+   * relay's mirrored type) stay valid; runtime falls back to `rule.kind`.
+   */
+  family?: string;
+}
+
+/** One entry of a pack's top-level `families` registry. */
+export interface FamilyEntry {
+  id: string;
+  label: string;
 }
 
 /** Why a submission scored the maximum penalty instead of its panel score. */
