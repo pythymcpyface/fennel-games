@@ -1,5 +1,6 @@
-// Lowball — three-round daily selection, per-family quotas/caps, and the new
-// rule kinds. Spec: plan/lowball-3-round-families.md (2026-12-20).
+// Lowball — daily selection, per-family quotas/caps, and the new rule kinds.
+// Spec: plan/lowball-3-round-families.md (2026-12-20); the daily dropped back
+// to a single round on 2026-12-21 (owner), with the trio machinery dormant.
 import { describe, expect, it } from "vitest";
 
 import {
@@ -65,36 +66,31 @@ describe("family mapping (build-side)", () => {
 
 // --- selectDailyRoundIds ---------------------------------------------------------
 
-describe("selectDailyRoundIds — 3-round daily (2026-12-20)", () => {
-  it("returns a deterministic trio of distinct ids", () => {
+describe("selectDailyRoundIds — single daily pick (2026-12-21 owner change)", () => {
+  it("returns one deterministic id from the whole pool", () => {
     const entries = pool(SIX_FAMILIES, 20);
     const a = selectDailyRoundIds("2026-12-20", "1.5.0", "wordkit.en-GB.v1", entries);
     const b = selectDailyRoundIds("2026-12-20", "1.5.0", "wordkit.en-GB.v1", entries);
     expect(a).toEqual(b);
     expect(a).toHaveLength(DAILY_ROUNDS_TOTAL);
-    expect(new Set(a).size).toBe(DAILY_ROUNDS_TOTAL);
+    expect(entries.some((e) => e.puzzleId === a[0])).toBe(true);
   });
 
-  it("picks three distinct families over a year of days", () => {
+  it("the pick varies across a year of days and is always valid", () => {
     const entries = pool(SIX_FAMILIES, 20);
-    const familyOf = (id: string): string => entries.find((e) => e.puzzleId === id)?.family ?? "?";
+    const seen = new Set<string>();
     for (let i = 0; i < 365; i += 1) {
       const day = new Date(Date.UTC(2026, 0, 1) + i * 86400000).toISOString().slice(0, 10);
-      const trio = selectDailyRoundIds(day, "1.5.0", "d", entries);
-      expect(trio).toHaveLength(DAILY_ROUNDS_TOTAL);
-      expect(new Set(trio.map(familyOf)).size).toBe(DAILY_ROUNDS_TOTAL);
+      const ids = selectDailyRoundIds(day, "1.5.0", "d", entries);
+      expect(ids).toHaveLength(DAILY_ROUNDS_TOTAL);
+      expect(entries.some((e) => e.puzzleId === ids[0])).toBe(true);
+      seen.add(ids[0]!);
     }
+    // "Random rule selection": a constant selector would collapse to one id.
+    expect(seen.size).toBeGreaterThan(1);
   });
 
-  it("every chosen id exists in the pool", () => {
-    const entries = pool(SIX_FAMILIES, 20);
-    const trio = selectDailyRoundIds("2026-12-20", "1.5.0", "d", entries);
-    for (const id of trio) {
-      expect(entries.some((e) => e.puzzleId === id)).toBe(true);
-    }
-  });
-
-  it("pack or dataset version changes can reshuffle the trio", () => {
+  it("pack or dataset version changes can reshuffle the pick", () => {
     const entries = pool(SIX_FAMILIES, 20);
     const a = selectDailyRoundIds("2026-12-20", "1.5.0", "d", entries);
     const b = selectDailyRoundIds("2026-12-20", "1.6.0", "d", entries);
@@ -106,26 +102,21 @@ describe("selectDailyRoundIds — 3-round daily (2026-12-20)", () => {
     );
   });
 
-  it("fewer than 3 puzzles falls back to the legacy single-puzzle daily", () => {
-    const entries = pool(["suffix"], 2);
+  it("a one-puzzle pack still yields that puzzle", () => {
+    const entries = pool(["suffix"], 1);
     const ids = selectDailyRoundIds("2026-12-20", "1.5.0", "d", entries);
-    expect(ids).toHaveLength(1);
-    expect(entries.some((e) => e.puzzleId === ids[0])).toBe(true);
-    // Stable for the day.
-    expect(selectDailyRoundIds("2026-12-20", "1.5.0", "d", entries)).toEqual(ids);
+    expect(ids).toEqual(["puz-0000"]);
   });
 
-  it("a pack with fewer than 3 families degrades to the legacy single pick", () => {
-    const entries = pool(["suffix", "prefix"], 30);
-    const trio = selectDailyRoundIds("2026-12-20", "1.5.0", "d", entries);
-    expect(trio).toHaveLength(1);
+  it("an empty pool yields no daily", () => {
+    expect(selectDailyRoundIds("2026-12-20", "1.5.0", "d", [])).toEqual([]);
   });
 
-  it("practice avoids the whole daily trio", () => {
-    const trio = selectDailyRoundIds("2026-12-20", "1.5.0", "d", pool(SIX_FAMILIES, 20));
+  it("practice avoids the daily puzzle", () => {
+    const daily = selectDailyRoundIds("2026-12-20", "1.5.0", "d", pool(SIX_FAMILIES, 20));
     for (let ordinal = 1; ordinal <= 100; ordinal += 1) {
-      const id = selectPracticePuzzleId("2026-12-20", ordinal, 120, trio);
-      expect(trio).not.toContain(id);
+      const id = selectPracticePuzzleId("2026-12-20", ordinal, 120, daily);
+      expect(daily).not.toContain(id);
     }
   });
 });

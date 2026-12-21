@@ -140,12 +140,13 @@ class Lowball implements GameInstance {
   private stats!: Stats;
   private dayId!: string;
   /**
-   * Today's daily puzzle ids — a trio (one per rule family) since 2026-12-20, or
-   * a single legacy id for packs too small for a trio. Sequential play: the
+   * Today's daily puzzle ids. One id since 2026-12-21 (owner: "only want 1 daily
+   * puzzle"); the array shape and the dormant 2026-12-20 trio machinery stay so
+   * raising DAILY_ROUNDS_TOTAL restores multi-round play. Sequential play: the
    * player works through the list in order.
    */
   private dailyIds: string[] = [];
-  /** Which round of the daily trio is on screen (0-based; always < dailyIds.length). */
+  /** Which round of the daily selection is on screen (0-based; always < dailyIds.length). */
   private dailyRoundIndex = 0;
   private practiceOrdinal = 0;
   private mode: RoundMode = "daily";
@@ -279,11 +280,12 @@ class Lowball implements GameInstance {
   }
 
   /**
-   * Load or resume today's daily session (2026-12-20: a trio of rounds, one per
-   * rule family). A saved round from an earlier UTC day is discarded rather than
-   * resumed (REQ-003); corrupt state repairs to null and also starts fresh
-   * (REQ-028). Per-round saves mean an unfinished earlier round is never
-   * overwritten by playing a later one.
+   * Load or resume today's daily session. A saved round from an earlier UTC day
+   * is discarded rather than resumed (REQ-003); corrupt state repairs to null and
+   * also starts fresh (REQ-028). Per-round saves (`daily:<dayId>:<round>`, from
+   * the 2026-12-20 multi-round machinery) mean an unfinished earlier round is
+   * never overwritten by playing a later one; with a single round this is just
+   * today's save under index 0.
    */
   private startDaily(): void {
     this.stopTicking();
